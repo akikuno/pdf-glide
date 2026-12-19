@@ -119,7 +119,7 @@ passed. Registry screenshots are captures of the actual compiled file panel
 using an English synthetic PDF in the React Native Web test harness. They are
 not native-device screenshots or captures of the full Paseo application.
 
-## 0.6.0 — Full screen (candidate, 2026-12-20 JST)
+## 0.6.0 — Full screen (released 2026-12-20 JST)
 
 [GitHub Actions run 50541415158](https://github.com/akikuno/pdf-glide/actions/runs/50541415158)
 verified code commit `4d0990c8e58d2f44f8c89e15ccc6c40741912ceb`.
@@ -173,5 +173,23 @@ This is in-app full-screen reading (the Paseo application viewport), not
 operating-system or browser chrome fullscreen. Actual Paseo Electron
 and native Android/iOS application behavior, including system Back and safe
 areas, remains unverified. Mobile browser emulation is not an actual phone or
-tablet test. Keep this candidate on the verification branch until native
-validation is done or the release owner explicitly accepts that limitation.
+tablet test. The release owner accepted this limitation on 2026-12-20 JST.
+
+### Final release checks
+
+[GitHub Actions run 50550264031](https://github.com/akikuno/pdf-glide/actions/runs/50550264031)
+verified `b402f93790ddc2dd85fc65c3adf0efcf4cccd1a6`, including the final
+version metadata and PNG icon. All six jobs passed. Windows passed all 14
+backend/metadata tests; macOS and Ubuntu each passed 13 with the font fixture
+skipped. All 15 browser viewport scenarios passed again.
+
+| Runner | v0.5.0 (ms) | v0.6.0 (ms) | Change |
+| --- | ---: | ---: | ---: |
+| Windows / Chromium | 263 | 278 | +5.6% |
+| Ubuntu / Chromium | 227 | 239 | +5.1% |
+| macOS / WebKit | 1,252 | 920 | −26.5% |
+
+These are warm-cache browser-harness medians, not native-device measurements.
+All three met the existing regression threshold. Two runs give variable
+measurements, so a general speedup is not claimed. The only subsequent
+change before promoting `main` is this documentation update.
