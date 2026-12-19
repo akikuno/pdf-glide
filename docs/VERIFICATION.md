@@ -119,6 +119,59 @@ passed. Registry screenshots are captures of the actual compiled file panel
 using an English synthetic PDF in the React Native Web test harness. They are
 not native-device screenshots or captures of the full Paseo application.
 
-## 0.6.0 — Full screen (candidate)
+## 0.6.0 — Full screen (candidate, 2026-12-20 JST)
 
-Verification is pending on the dedicated test branch. Browser tests cover React Native Web using a simulated Paseo transport backed by the actual PDFium renderer. They do not certify native iOS, Android, or desktop Paseo applications. No final performance claim is made before the tests complete.
+[GitHub Actions run 50541415158](https://github.com/akikuno/pdf-glide/actions/runs/50541415158)
+verified code commit `4d0990c8e58d2f44f8c89e15ccc6c40741912ceb`.
+All six jobs passed.
+
+| Runner | Typecheck | Backend tests | React Native Web full-screen scenarios |
+| --- | --- | --- | --- |
+| Windows | Pass | 13 passed | 5 passed (Chromium) |
+| macOS | Pass | 12 passed, 1 skipped | 5 passed (WebKit) |
+| Ubuntu | Pass | 12 passed, 1 skipped | 5 passed (Chromium on Ubuntu 24.04) |
+
+The Japanese non-embedded font fixture was skipped on macOS and Ubuntu because
+the particular fonts required by that test were unavailable. A pre-existing
+Windows test-harness defect (absolute paths used directly as ESM import
+specifiers) was fixed with `pathToFileURL`; the renderer itself is unchanged.
+
+The browser harness uses React Native Web and a simulated Paseo client transport
+backed by the real PDFium document service. It tested 1200×850, 320×640,
+390×844, 820×1180, and 844×390 viewports, including a portrait-to-landscape
+resize while full screen. It checked the page number, zoom, search query and
+matched result, an app-window-sized modal, exit by the visible button or desktop
+Escape, and zero new document-open or search RPCs during the mode switches.
+No extra full-document search or reopen was observed in any of the 15 scenarios.
+
+### Performance
+
+Normal read: elapsed time from browser navigation to a visible first-page
+image element, using a warm daemon cache and alternating fresh client
+contexts; median of 3 measured trials per version after one warm-up.
+
+| Runner | v0.5.0 (ms) | Candidate (ms) | Change |
+| --- | ---: | ---: | ---: |
+| Windows / Chromium | 304 | 313 | +3.2% |
+| Ubuntu / Chromium | 227 | 236 | +3.7% |
+| macOS / WebKit | 1,002 | 1,040 | +3.8% |
+
+These small measured increases passed the test's regression threshold
+(candidate ≤ baseline × 1.35 + 100 ms); they are not proof of identical
+performance. The five measured full-screen entry times ranged from 59–93 ms
+on Windows, 51–113 ms on Ubuntu, and 116–498 ms on macOS; exits ranged
+30–65, 17–75, and 103–338 ms respectively. These are test-harness interaction
+times to a visible page element, not native-device or network benchmarks.
+The candidate keeps the original PDFium image dimensions, encoding, quality,
+priority rendering and prefetch policies. Cache lookups for an alternate
+resolution are restricted to list mounts during mode switching; a cached
+raster can temporarily be scaled until the target-resolution image arrives.
+
+### Remaining verification
+
+This is in-app full-screen reading (the Paseo application viewport), not
+operating-system or browser chrome fullscreen. Actual Paseo Electron
+and native Android/iOS application behavior, including system Back and safe
+areas, remains unverified. Mobile browser emulation is not an actual phone or
+tablet test. Keep this candidate on the verification branch until native
+validation is done or the release owner explicitly accepts that limitation.
