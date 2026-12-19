@@ -14,7 +14,7 @@ const dir=await mkdtemp(join(tmpdir(),"pdf-glide-web-"));
 const baselinePath=resolve("client/.reader-baseline.tsx");
 let browser,server,shutdownReader;
 try {
-  const baseline=execFileSync("git",["show","c024ce2427b2a3c018a401a461e4e6c3c54c06ed:client/reader.tsx"],{encoding:"utf8"});
+  const baseline=execFileSync("git",["show","3f0e4abbebc1cc71e18a050fc09789f1d64c037d:client/reader.tsx"],{encoding:"utf8"});
   await writeFile(baselinePath,baseline);
   await build({entryPoints:["server/documents.ts"],outdir:dir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"}});
   const api=await import(pathToFileURL(join(dir,"documents.cjs")).href);
@@ -30,7 +30,7 @@ try {
   const xref=Buffer.byteLength(pdf);
   pdf+="xref\n0 "+offsets.length+"\n0000000000 65535 f \n"+offsets.slice(1).map(o=>String(o).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<< /Size "+offsets.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n";
   await writeFile(join(dir,"fixture.pdf"),pdf);
-  await build({entryPoints:["test/browser/harness.tsx"],outfile:join(dir,"bundle.js"),bundle:true,platform:"browser",jsx:"automatic",define:{"process.env.NODE_ENV":'"production"'},alias:{"react-native":"react-native-web"},plugins:[{name:"fixture-sdk",setup(b){
+  await build({entryPoints:["test/browser/harness.tsx"],outfile:join(dir,"bundle.js"),bundle:true,platform:"browser",jsx:"automatic",define:{"process.env.NODE_ENV":'"production"'},alias:{"react-native":resolve("test/browser/native-shim.ts")},plugins:[{name:"fixture-sdk",setup(b){
     b.onResolve({filter:/^@getpaseo\/plugin(?:\/client(?:\/ui)?)?$/},()=>({path:resolve("test/browser/mock-sdk.ts")}));
   }}]});
   const bundle=await readFile(join(dir,"bundle.js"));
@@ -69,7 +69,8 @@ try {
     const ctx=await browser.newContext({viewport,deviceScaleFactor:compact?2:1,hasTouch:compact,isMobile:compact});
     const page=await ctx.newPage();
     const errors=[];page.on("pageerror",e=>errors.push(String(e)));
-    await page.goto(url);
+    const simulatedAndroid=compact;
+    await page.goto(url+(simulatedAndroid?"?android=1":""));
     await checkPage(page,1);
     await button(page,"Search entire PDF").click();
     await page.getByLabel("Search PDF text",{exact:true}).fill("Target");
@@ -88,6 +89,20 @@ try {
     await button(page,"Exit full screen").waitFor({state:"visible"});
     await checkPage(page,8);
     const enter=performance.now()-t;
+    // Mimic a real Android overlay that intercepts all touches in the top
+    // 48 CSS pixels. The exit button must remain uncovered and actionable.
+    if(simulatedAndroid){
+      await page.evaluate(()=>{
+        const bar=document.createElement("div");
+        bar.id="mock-android-status-bar";
+        Object.assign(bar.style,{position:"fixed",top:"0",left:"0",right:"0",height:"48px",zIndex:"2147483647",background:"#15171a",pointerEvents:"auto"});
+        document.body.appendChild(bar);
+      });
+      const exitBounds=await button(page,"Exit full screen").boundingBox();
+      const countBounds=await page.getByText("8 / 12",{exact:true}).boundingBox();
+      assert.ok(exitBounds&&exitBounds.y>=48,"Exit button overlaps simulated system status bar");
+      assert.ok(countBounds&&countBounds.y>=48,"Page toolbar overlaps simulated system status bar");
+    }
     await page.getByText("2 / 2",{exact:true}).waitFor({state:"visible"});
     await page.getByText("150%",{exact:true}).waitFor({state:"visible"});
     assert.equal(await page.getByLabel("Search PDF text",{exact:true}).inputValue(),"Target");
@@ -98,6 +113,8 @@ try {
       await page.setViewportSize({width:844,height:390});
       await checkPage(page,8);
       await page.getByText("2 / 2",{exact:true}).waitFor({state:"visible"});
+      const landscapeExit=await button(page,"Exit full screen").boundingBox();
+      assert.ok(landscapeExit&&landscapeExit.y>=48,"Landscape Exit overlaps system bar");
       await page.setViewportSize(viewport);
       await checkPage(page,8);
       console.log("Full screen portrait/landscape resize passed");
@@ -105,6 +122,7 @@ try {
     t=performance.now();
     if(compact)await button(page,"Exit full screen").click();
     else await page.keyboard.press("Escape");
+    if(simulatedAndroid)await page.evaluate(()=>document.getElementById("mock-android-status-bar")?.remove());
     await button(page,"Enter full screen").waitFor({state:"visible"});
     await checkPage(page,8);
     const exit=performance.now()-t;

@@ -1,7 +1,7 @@
-name: Verify PDF Glide v0.6.0
+name: Verify PDF Glide
 on:
   push:
-    branches: ["verify/v0.6.0-fullscreen"]
+    branches: ["verify/v0.6.0-fullscreen", "verify/v0.6.1-mobile-exit"]
   workflow_dispatch:
 permissions:
   contents: read

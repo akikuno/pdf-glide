@@ -2,7 +2,7 @@ import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { FlatList, ScrollView, copyText } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData,useQuery,useQueryClient } from "@tanstack/react-query";
 import { memo,useState,useEffect,useMemo,useRef,useCallback } from "react";
-import { View,Text,TextInput,Pressable,Image,ActivityIndicator,PixelRatio,Modal,SafeAreaView, type FlatList as NativeList, type ScrollView as NativeScroll, type NativeSyntheticEvent,type NativeScrollEvent } from "react-native";
+import { View,Text,TextInput,Pressable,Image,ActivityIndicator,PixelRatio,Modal,SafeAreaView,Platform,StatusBar, type FlatList as NativeList, type ScrollView as NativeScroll, type NativeSyntheticEvent,type NativeScrollEvent } from "react-native";
 import { openRpc,pageRpc,searchRpc,outlineRpc,textRpc,type Hit } from "../shared/rpc";
 
 type Colors = PluginFilePanelProps["theme"]["colors"];
@@ -353,10 +353,11 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
             onSubmitEditing={()=>{const n=Number(jump);if(Number.isInteger(n)&&n>=1&&n<=pages.length){go(n-1);setJump("");}}} style={[input,{width:65}]}/>
           <Button c={c} label="Go" accessibilityLabel="Jump to page" disabled={!/^\d+$/.test(jump)||Number(jump)<1||Number(jump)>pages.length} onPress={()=>{go(Number(jump)-1);setJump("");}}/>
           {compact&&<View style={{flex:1}}/>}
-          <Button c={c} label={fullscreen?"↙":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} onPress={()=>changeSurface(!fullscreen)}/>
+          {(!fullscreen||!compact)&&<Button c={c} label={fullscreen?"Exit":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>}
           {compact&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
         </View>
-        <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
+        <View style={{flexDirection:"row",alignItems:"center",gap:6,flexWrap:compact&&fullscreen?"wrap":"nowrap"}}>
+          {compact&&fullscreen&&<Button c={c} label="Exit" accessibilityLabel="Exit full screen" primary onPress={()=>changeSurface(false)}/>}
           <Button c={c} label="−" accessibilityLabel="Zoom out" disabled={zoom<=1} onPress={()=>setZoom(v=>Math.max(1,v-0.5))}/>
           <Button c={c} label={zoom===1?(fit==="width"?"Fit width":"Fit page"):Math.round(zoom*100)+"%"} accessibilityLabel="Fit page to width" onPress={()=>{setFit("width");setZoom(1);}}/>
           <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=2.5} onPress={()=>setZoom(v=>Math.min(2.5,v+0.5))}/>
@@ -412,7 +413,13 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
     {viewport>0&&<HorizontalBar c={c} viewport={viewport} contentWidth={contentWidth} offset={horizontalOffset} scrollTo={scrollToX}/>}
   </View>;
   if(!fullscreen)return body;
-  return <Modal visible animationType="none" presentationStyle="fullScreen" onRequestClose={()=>changeSurface(false)} supportedOrientations={["portrait","portrait-upside-down","landscape-left","landscape-right"]}>
-    <SafeAreaView style={{flex:1,minHeight:0,backgroundColor:c.surface0}}>{body}</SafeAreaView>
+  // On modern Android, edge-to-edge can place the modal behind system bars
+  // even when statusBarTranslucent is false. Android's legacy SafeAreaView
+  // does not reliably supply insets; reserve a conservative top clearance.
+  // Keep the compact Exit action in the second row as an independent safeguard.
+  const android=Platform.OS==="android";
+  const modalStyle={flex:1,minHeight:0,backgroundColor:c.surface0};
+  return <Modal visible animationType="none" presentationStyle="fullScreen" statusBarTranslucent={false} navigationBarTranslucent={false} onRequestClose={()=>changeSurface(false)} supportedOrientations={["portrait","portrait-upside-down","landscape-left","landscape-right"]}>
+    {android?<View style={[modalStyle,{paddingTop:Math.max(48,StatusBar.currentHeight??0),paddingBottom:24}]}>{body}</View>:<SafeAreaView style={modalStyle}>{body}</SafeAreaView>}
   </Modal>;
 }
