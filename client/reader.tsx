@@ -61,13 +61,16 @@ export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
   </View>;
 }
 
-const Page=memo(function Page({index,source,width,height,viewport,boxes,active,c,enabled,rotation}:{index:number;source:Source;width:number;height:number;viewport:number;boxes:Hit[];active:Hit|undefined;c:Colors;enabled:boolean;rotation:number}){
+const Page=memo(function Page({index,source,width,height,viewport,boxes,active,c,enabled,rotation,restorePreview}:{index:number;source:Source;width:number;height:number;viewport:number;boxes:Hit[];active:Hit|undefined;c:Colors;enabled:boolean;rotation:number;restorePreview:boolean}){
   const render=useRpc(pageRpc);
   const cache=useQueryClient();
+  // Do not scan query-cache entries for ordinary page loads or fast scrolling.
+  const reuseRaster=useRef(restorePreview).current;
   const pixels=Math.max(200,Math.min(2200,Math.ceil(width*Math.min(2,PixelRatio.get())/128)*128));
   const q=useQuery({queryKey:["pdf-reader.page",source.workspaceId,source.path,source.revision,index,pixels,rotation],
     queryFn:()=>render({...source,page:index,width:pixels,rotation}),staleTime:Infinity,gcTime:60000,retry:false,enabled,placeholderData:(prev,query)=>{
       if(prev&&query?.queryKey.at(-1)===rotation)return prev;
+      if(!reuseRaster)return undefined;
       // Reuse a cached raster immediately when the list moves into/out of a modal.
       // A new raster at the normal target resolution still replaces this preview.
       const candidates=cache.getQueriesData<{data:string;width:number;height:number;mimeType:"image/png"|"image/jpeg"}>({queryKey:["pdf-reader.page",source.workspaceId,source.path,source.revision,index]});
@@ -392,7 +395,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
         <View style={{width:contentWidth,height:readingHeight,flexShrink:0}}>
           <FlatList ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialScrollIndex={indexAt(Math.min(layout.rows[restoreTarget.current.page].offset,Math.max(0,(layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length)-readingHeight)))} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
             nestedScrollEnabled keyboardShouldPersistTaps="handled" onScroll={scroll} getItemLayout={(_,index)=>({index,offset:layout.rows[index].offset,length:layout.rows[index].length})}
-            renderItem={({item})=><Page index={item} source={source} width={layout.rows[item].width} height={layout.rows[item].height} rotation={rotation} viewport={contentWidth} c={c}
+            renderItem={({item})=><Page index={item} source={source} width={layout.rows[item].width} height={layout.rows[item].height} rotation={rotation} viewport={contentWidth} c={c} restorePreview={surface>0&&readySurface!==surface}
               boxes={byPage.get(item)??EMPTY_HITS} active={hits[active]?.page===item?hits[active]:undefined}
               enabled={!panel&&!flinging&&(item===current||(item>=top&&item<=bottom)||(prefetch!==null&&item>=prefetch.first&&item<=prefetch.last&&item>=top-1&&item<=bottom+1))}/>}/>
         </View>
