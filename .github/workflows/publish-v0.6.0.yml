@@ -1,0 +1,61 @@
+name: Publish PDF Glide v0.6.0
+on:
+  push:
+    branches: ["release/v0.6.0-publish"]
+    paths: [".github/workflows/publish-v0.6.0.yml"]
+permissions: {}
+jobs:
+  release:
+    if: github.repository == 'akikuno/pdf-glide' && github.ref == 'refs/heads/release/v0.6.0-publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="3f0e4abbebc1cc71e18a050fc09789f1d64c037d"
+          # Create the tag at the verified distribution commit, not this workflow commit.
+          # Refuse to overwrite any existing release or tag.
+          if gh release view v0.6.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v0.6.0 already exists; refusing to overwrite."
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.6.0" >/dev/null 2>&1; then
+            echo "Tag v0.6.0 already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create v0.6.0 --repo "$GITHUB_REPOSITORY" --target "$target" --title "PDF Glide v0.6.0" --latest --notes-file - <<'NOTES'
+          ## What's new
+          - In-app full-screen reading, with one-button entry and exit.
+          - Preserve reading position, zoom and search results across full-screen transitions; reuse rendered page caches.
+          - New PDF Glide icon and a human-readable version in the plugin description.
+          - Existing PDFium rendering quality and fast-scroll/cache behavior are retained.
+
+          ## Verification
+          All six GitHub Actions jobs passed on Windows, macOS and Ubuntu, including 15 browser viewport scenarios. Native Paseo Electron and iOS/Android devices have not yet been independently verified. Full-screen mode fills the app's viewport, not OS-level or browser-chrome fullscreen. Non-embedded Japanese font testing was skipped on two runners because required fonts were unavailable.
+
+          - [Automated verification](https://github.com/akikuno/pdf-glide/actions/runs/50550264031)
+          - [Detailed verification and performance measurements](https://github.com/akikuno/pdf-glide/blob/3f0e4abbebc1cc71e18a050fc09789f1d64c037d/docs/VERIFICATION.md)
+
+          ## Installation / Update
+          Update an existing GitHub installation from Paseo's Settings → Plugins, or run:
+          ```sh
+          paseo plugin update paseo-pdf-reader
+          ```
+          New installation:
+          ```sh
+          paseo plugin install https://github.com/akikuno/pdf-glide.git
+          ```
+          The existing plugin ID is preserved. Direct Git installation uses the repository's default branch; this release also pins the exact published source using the v0.6.0 tag.
+
+          ## 日本語
+          PDF Glide v0.6.0：アプリ内全画面表示、読み位置・検索・ズームの維持、専用アイコンと説明欄のバージョン表示に対応しました。3OSの自動検証に合格しましたが、Paseoネイティブの実機検証は未完了です。既存のインストールはPaseoのプラグイン設定から更新できます。公式レジストリ掲載は別途審査中です。
+          NOTES
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.6.0" --jq '.object.sha')"
+          test "$actual" = "$target"
+          gh release view v0.6.0 --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url
