@@ -1,0 +1,51 @@
+name: Publish PDF Glide v0.6.2
+on:
+  push:
+    branches: ["release/v0.6.2-publish"]
+    paths: [".github/workflows/publish-v0.6.2.yml"]
+permissions: {}
+jobs:
+  release:
+    if: github.repository == 'akikuno/pdf-glide' && github.ref == 'refs/heads/release/v0.6.2-publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="7f62dca286b064187c2ab1ab45cfc9c0c3ec4707"
+          if gh release view v0.6.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.6.2" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create v0.6.2 --repo "$GITHUB_REPOSITORY" --target "$target" --title "PDF Glide v0.6.2 — Mobile toolbar consistency" --latest --notes-file - <<'NOTES'
+          ## Usability improvement
+          - Keep the enter/exit full-screen control in the same right-aligned position on compact screens.
+          - Preserve Android status-bar clearance and desktop layout.
+          - Keep reading position, zoom and search state. PDF rendering, image quality and caching are unchanged.
+
+          ## Verification
+          All six GitHub Actions jobs passed, including 15 browser viewport scenarios. New tests verify the toggle's stable right-side position at 320 and 390 CSS pixels. All three warm-cache reading benchmarks passed the existing threshold; actual native-device verification remains outstanding.
+          [Verification details](https://github.com/akikuno/pdf-glide/blob/7f62dca286b064187c2ab1ab45cfc9c0c3ec4707/docs/VERIFICATION.md) · [CI run](https://github.com/akikuno/pdf-glide/actions/runs/50552310871)
+
+          ## Update
+          Update PDF Glide in Paseo Settings → Plugins, or run:
+          ```sh
+          paseo plugin update paseo-pdf-reader
+          ```
+
+          ## 日本語
+          スマホの全画面表示と解除ボタンをツールバー右端の同じ位置に統一しました。PC版の配置、Androidのステータスバー対策、画質を維持。自動テスト全6ジョブ合格。今回の変更の実機確認は未実施です。
+          NOTES
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.6.2" --jq '.object.sha')"
+          test "$actual" = "$target"
+          gh release view v0.6.2 --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url
