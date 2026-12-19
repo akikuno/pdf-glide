@@ -1,0 +1,16 @@
+{
+  "id": "paseo-pdf-reader",
+  "name": "PDF Reader",
+  "description": "Read PDFs with continuous vertical scrolling, full-document text search and mobile-friendly controls.",
+  "requirements": {
+    "paseo": ">=0.13.0"
+  },
+  "build": [
+    [
+      "npm",
+      "ci",
+      "--omit=dev",
+      "--ignore-scripts"
+    ]
+  ]
+}

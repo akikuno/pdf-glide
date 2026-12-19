@@ -1,0 +1,11 @@
+Paseo PDF Reader uses the worker implementation in server/pdfium.ts and
+server/pdfium-worker.ts adapted from nkwib/paseo-doc-viewer (MIT):
+https://github.com/nkwib/paseo-doc-viewer
+Original copyright: Copyright (c) 2026 nkwib. The MIT notice is in LICENSE.
+The new PDF-only server, search, file panel and reading UI are separate code.
+
+Dependencies are not redistributed here. They are installed from npm using the
+pinned package-lock.json. @hyzyla/pdfium is MIT and bundles PDFium (BSD-3-Clause)
+and its third-party notices, including FreeType and other components; see
+https://github.com/hyzyla/pdfium and https://pdfium.googlesource.com/pdfium/.
+pngjs is MIT. See the installed packages' licenses and notices.

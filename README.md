@@ -1,2 +1,102 @@
-# paseo-pdf-reader
-PDF-only Paseo plugin with full-document search, continuous vertical scrolling, and a mobile-friendly file panel.
+# Paseo PDF Reader
+
+A PDF-only file panel for [Paseo](https://github.com/getpaseo/paseo), with full-document text search, highlighted matches, continuous vertical scrolling, and a responsive React Native interface.
+
+- Search and navigate matches across all pages.
+- Continuous scroll, page jump, fit-to-width, and zoom controls.
+- Lazy rendering with PDFium WebAssembly on the daemon; no Office converter or external PDF command.
+- Designed for desktop, web, iPhone and Android. Native-device testing is still pending.
+
+## Install directly from GitHub
+
+Enable plugins in Paseo Settings → Plugins, then run on the daemon host:
+
+```sh
+paseo plugin install https://github.com/akikuno/paseo-pdf-reader.git
+```
+
+Or paste `https://github.com/akikuno/paseo-pdf-reader.git` into **Plugin source** in Settings → Plugins and select **Install plugin**. Paseo runs the manifest's pinned dependency installation automatically. Open a PDF in Files → Open with → PDF Reader.
+
+Requires Paseo 0.13.0 or later and Node.js 22+ with npm on the daemon. The initial installation needs internet access. See [verification](docs/VERIFICATION.md) and the limitations below.
+
+| Desktop | Mobile-width browser |
+| --- | --- |
+| ![Desktop search](docs/desktop-preview.png) | ![Mobile search](docs/mobile-preview.png) |
+
+## 日本語
+
+PDF専用のPaseoファイルパネルです。PDFをエージェントのワークスペース内から直接閲覧できます。
+
+PaseoのSettings → PluginsのPlugin sourceに上記のGitHub URLを入力してInstall pluginを押すだけで導入できます。CLIでは上記コマンドを実行してください。
+
+## 機能
+
+- PDF全ページの文字列検索（大文字・小文字を区別せず、空白や改行をまたぐ語句も検索）
+- 検索件数、検索箇所のハイライト、前後の一致へのジャンプ、ページ番号と抜粋
+- ページ間を途切れずに縦スクロール・ページジャンプ・幅に合わせた表示・拡大/縮小（100〜250%）
+- React Nativeベースのファイルパネル。PC・Web・iPhone・Androidで同一コードを利用
+- 表示付近のページだけをレンダリング。PDFの変更を監視し、再読み込み
+- WindowsでOffice変換ツールや外部PDFコマンドをインストールする必要なし
+
+## Windows (PowerShell)のローカルインストール（任意）
+
+Paseo 0.13.0以降、Node.js 22以上、npmが必要です。
+実際にはPaseo本体・daemon・モバイルクライアントを最新版にそろえることを推奨します。
+
+1. ZIPを展開して、paseo-pdf-readerフォルダーを任意の固定場所に置きます。
+2. PowerShellでそのフォルダーに移動し、次のコマンドを実行します。
+
+```powershell
+cd "C:\Users\<ユーザー名>\Documents\paseo-pdf-reader"
+npm ci --omit=dev --ignore-scripts
+paseo plugin install (Get-Location).Path
+paseo plugin ls
+```
+
+PaseoのSettings → PluginsでEnable pluginsが有効になっている必要があります。
+インストール後もプラグインソースのフォルダーを消さないでください。更新後は再インストールまたはPaseoのプラグインのReloadを行います。
+PowerShellでpaseoコマンドが使えない場合は、npmで導入済みCLIを使うか、npm依存関係をインストールしたうえでPaseoのSettings → PluginsのPlugin sourceに展開フォルダーの絶対パスを入力し、Install pluginを押します。
+
+3. FilesからPDFを開きます。複数のプラグインがPDFを扱う場合は、Open with → PDF Readerを選択してください。既定のビューアにする場合はSettingsのFilesでPDF Readerを選択します。
+
+## スマホ
+
+iPhone・Android側にはプラグインを別途インストールする必要はありません。
+インストール済みのWindows等のPaseo daemonにスマホアプリから接続し、FilesからPDFを開きます。
+スマホから見えるPaseoホストとプラグインのインストール先が同じことを確認してください。
+
+- Find：文書全体を検索
+- Search：検索開始（結果数は検索が完了するまで増加）
+- ‹ / ›：前/次の検索結果
+- Go：入力したページへジャンプ
+- Fit：ページ幅に合わせる
+- − / +：拡大・縮小。拡大時は各ページ内で横にもスクロールできます
+- ↻：再読み込み
+
+## 開発・検証
+
+```sh
+npm ci --ignore-scripts
+npm run typecheck
+npm test
+```
+
+テストは合成PDFをPDFiumで実際にレンダリングし、PNGと文字列・検索座標を確認します。
+Paseoの設定やユーザーワークスペースのファイルを書き換えません。
+
+## 安全性・制約
+
+- PDFの処理はdaemon内のPDFium WebAssemblyワーカーで行います。PDFを変換用の外部サービスへ送信しません。閲覧ページの画像と検索結果はPaseoの既存接続でクライアントに届きます。
+- npm依存はロックファイルによって固定し、インストール時のnpm lifecycle scriptsは無効化しています。
+- ワークスペース内のPDFのみアクセス可能。realpathでワークスペース外へのパス、シンボリックリンクを拒否します。Paseoプラグイン自体は信頼されたコードとしてdaemon権限で動く点に注意してください。
+- 1ファイル64 MiB、3000ページまで。極端なページ寸法は非対応。レンダリングサイズと同時要求を制限しています。
+- 文字検索はPDF内のテキスト層が対象です。OCRを実装していないため、画像だけのスキャンPDFは検索できません。暗号化・パスワード保護PDFには非対応です。
+- 1回の検索で全ページを走査します。非常に多い一致は全件数を集計しますが、先頭3000件まで表示・移動・ハイライトできます。
+- PDFの内部文字順や文字マッピングによって検索できない箇所、分割された語句があります。回転や特殊なページでハイライト位置がずれる可能性もあります。
+- 本版は0.1.0の初期版です。Windows、iPhone、Androidの実機上の最終確認は利用者環境で行ってください。ズームはボタン操作で、ピンチジェスチャーには対応していません。
+- プラグイン本体と依存関係の初回取得にはインターネット接続が必要です。
+
+## ライセンス
+
+MIT。PDFium workerの一部はMITライセンスのnkwib/paseo-doc-viewerを利用しています。
+LICENSEとNOTICEを参照してください。
