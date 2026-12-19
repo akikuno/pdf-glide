@@ -10,14 +10,17 @@ await build({entryPoints:["server/documents.ts","shared/search.ts","server/paths
 const {openDocument,renderPage,searchDocument,shutdownReader}=await import(join(buildDir,"server/documents.cjs"));
 const {findText}=await import(join(buildDir,"shared/search.cjs"));
 const {resolvePdf}=await import(join(buildDir,"server/paths.cjs"));
-function fixture(texts){
+function fixture(texts, extra=""){
   const n=texts.length;
   const objects=["<< /Type /Catalog /Pages 2 0 R >>",`<< /Type /Pages /Kids [${texts.map((_,i)=>`${4+i*2} 0 R`).join(" ")}] /Count ${n} >>`,"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
   for (const [index,text] of texts.entries()){
     const page=4+index*2;const stream=`BT /F1 20 Tf 50 700 Td (${text}) Tj ET`;
     const box=index===1?"0 0 792 612":"0 0 612 792";
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [${box}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${page+1} 0 R >>`,`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`);
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [${box}] ${extra} /Resources << /Font << /F1 3 0 R >> >> /Contents ${page+1} 0 R >>`,`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`);
   }
+  return makePdf(objects);
+}
+function makePdf(objects){
   let pdf="%PDF-1.4\n", offsets=[0];
   objects.forEach((obj,i)=>{offsets.push(Buffer.byteLength(pdf));pdf+=`${i+1} 0 obj\n${obj}\nendobj\n`;});
   const pos=Buffer.byteLength(pdf);
@@ -42,8 +45,39 @@ test("read page geometry and render real PDF as PNG",async()=>{
   assert.deepEqual(doc.pages[1],{width:792,height:612});
   const pic=await renderPage(root,"sample.pdf",revision,0,800);
   assert.equal(pic.width,800);
+  assert.equal(pic.mimeType,"image/png");
+  assert.strictEqual(await renderPage(root,"sample.pdf",revision,0,800),pic);
   assert.equal(Buffer.from(pic.data,"base64").subarray(0,8).toString("hex"),"89504e470d0a1a0a");
   assert.ok(pic.height>pic.width);
+});
+test("fast page geometry respects crop and rotation",async()=>{
+  await writeFile(join(root,"rotated.pdf"),fixture(["Rotated"],"/CropBox [10 20 610 720] /Rotate 90"));
+  const doc=await openDocument(root,"rotated.pdf");
+  assert.deepEqual(doc.pages,[{width:700,height:600}]);
+  const page=await renderPage(root,"rotated.pdf",doc.revision,0,700);
+  assert.deepEqual([page.width,page.height],[700,600]);
+});
+test("image-heavy pages use JPEG and cached pages survive document switches",async()=>{
+  const size=200;
+  const pixels=Buffer.alloc(size*size*3);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const at=(y*size+x)*3;pixels[at]=(x*7+y*3)%245;pixels[at+1]=(x*3+y*6)%245;pixels[at+2]=(x*9+y*2)%245;
+  }
+  const hex=pixels.toString("hex")+">";
+  const stream="q 200 0 0 200 0 0 cm /Im0 Do Q";
+  const file=makePdf(["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    `<< /Type /XObject /Subtype /Image /Width ${size} /Height ${size} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ${hex.length} >>\nstream\n${hex}\nendstream`]);
+  await writeFile(join(root,"image.pdf"),file);
+  const doc=await openDocument(root,"image.pdf");
+  const image=await renderPage(root,"image.pdf",doc.revision,0,400);
+  assert.equal(image.mimeType,"image/jpeg");
+  assert.equal(Buffer.from(image.data,"base64").subarray(0,3).toString("hex"),"ffd8ff");
+  await openDocument(root,"sample.pdf");
+  assert.strictEqual(await renderPage(root,"image.pdf",doc.revision,0,400),image);
+  await writeFile(join(root,"image.pdf"),fixture(["Changed"]));
+  await assert.rejects(renderPage(root,"image.pdf",doc.revision,0,400),/changed/);
 });
 test("search all pages, repeated terms, highlight geometry, no matches",async()=>{
   const r=await searchDocument(root,"sample.pdf",revision,0,"phenotype");

@@ -1,7 +1,7 @@
 {
   "id": "paseo-pdf-reader",
   "name": "PDF Reader",
-  "description": "Read PDFs with continuous vertical scrolling, full-document text search and mobile-friendly controls.",
+  "description": "Fast PDF reading with continuous vertical scrolling, a shared horizontal scrollbar, full-document search and mobile-friendly controls.",
   "requirements": {
     "paseo": ">=0.13.0"
   },

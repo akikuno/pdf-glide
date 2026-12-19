@@ -1,5 +1,6 @@
 import { open } from "node:fs/promises";
 import { PNG } from "pngjs";
+import { encode as encodeJpeg } from "jpeg-js";
 import { pdfium, pdfiumGeneration, shutdownPdfium } from "./pdfium";
 import { resolvePdf } from "./paths";
 import { findText } from "../shared/search";
@@ -7,6 +8,27 @@ import { MAX_IMAGE_BYTES, MAX_PAGES, SEARCH_BATCH } from "../shared/limits";
 import type { Hit } from "../shared/rpc";
 
 type Entry = { key: string; generation: number; path: string; revision: string; count: number; pages?: { width: number; height: number }[] };
+type Raster = { data: string; width: number; height: number; mimeType: "image/png" | "image/jpeg" };
+const rasterCache = new Map<string, Raster>();
+let cacheBytes = 0;
+const CACHE_LIMIT = 32 * 1024 * 1024;
+const CACHE_PAGES = 40;
+function getCached(key: string) {
+  const value = rasterCache.get(key);
+  if (value) { rasterCache.delete(key); rasterCache.set(key, value); }
+  return value;
+}
+function cache(key: string, value: Raster) {
+  rasterCache.set(key, value);
+  cacheBytes += value.data.length * 2; // conservative accounting for JS strings
+  while (cacheBytes > CACHE_LIMIT || rasterCache.size > CACHE_PAGES) {
+    const oldest = rasterCache.keys().next().value;
+    if (oldest === undefined) break;
+    cacheBytes -= rasterCache.get(oldest)!.data.length * 2;
+    rasterCache.delete(oldest);
+  }
+  return value;
+}
 let current: Entry | undefined;
 let serial = 0;
 let pending = 0;
@@ -19,8 +41,8 @@ function execute<T>(job: () => Promise<T>): Promise<T> {
   queue = result.catch(() => {});
   return result.finally(() => { pending--; });
 }
-async function load(root: string, path: string, expected?: string): Promise<Entry> {
-  const file = await resolvePdf(root, path);
+async function load(root: string, path: string, expected?: string, resolved?: Awaited<ReturnType<typeof resolvePdf>>): Promise<Entry> {
+  const file = resolved ?? await resolvePdf(root, path);
   if (expected && file.revision !== expected) throw new Error("PDF changed; reload it.");
   if (current && current.generation === pdfiumGeneration()) {
     if (current.path === file.path && current.revision === file.revision) return current;
@@ -59,30 +81,59 @@ export function openDocument(root: string, path: string) {
   return execute(async () => {
     const doc = await load(root,path);
     if (!doc.pages) {
-      const pages = [];
-      for (let index=0; index<doc.count; index++) {
-        const size = await pdfium({ op: "size", key: doc.key, index });
+      const pages = await pdfium({ op: "sizes", key: doc.key, count: doc.count });
+      for (const size of pages) {
         if (![size.width,size.height].every(n => Number.isFinite(n) && n>0) || size.height/size.width>30 || size.width/size.height>30)
           throw new Error("PDF contains unsupported page dimensions.");
-        pages.push(size);
       }
       doc.pages = pages;
     }
     return { revision: doc.revision, pages: doc.pages };
   });
 }
+// Sample nearby pixels rather than run a full image analysis. Photos tend to have
+// gradual tonal variation across large regions, unlike white paper and sharp glyphs.
+function imageHeavy(data:Buffer,width:number,height:number) {
+  let transitions=0,samples=0;
+  for(let y=4;y<height;y+=13)for(let x=4;x<width-1;x+=13){
+    const p=(y*width+x)*4;
+    const delta=Math.abs(data[p]-data[p+4])+Math.abs(data[p+1]-data[p+5])+Math.abs(data[p+2]-data[p+6]);
+    if(delta>=5&&delta<=95)transitions++;
+    samples++;
+  }
+  return transitions>samples*0.04;
+}
 export function renderPage(root:string,path:string,revision:string,index:number,targetWidth:number) {
   return execute(async () => {
-    const doc = await load(root,path,revision);
+    const file = await resolvePdf(root,path);
+    if(file.revision!==revision) throw new Error("PDF changed; reload it.");
+    const cacheKey = JSON.stringify([file.path, file.revision, index, targetWidth]);
+    const cached = getCached(cacheKey);
+    if (cached) return cached;
+    const doc = await load(root,path,revision,file);
     ensurePage(doc,index);
-    const size = await pdfium({ op:"size",key:doc.key,index });
+    const size = doc.pages?.[index] ?? await pdfium({ op:"size",key:doc.key,index });
     let scale = Math.min(targetWidth/size.width, 2600/Math.max(size.width,size.height), Math.sqrt(4_500_000/(size.width*size.height)));
     for(let attempt=0; attempt<6; attempt++) {
       const width = Math.max(1,Math.floor(size.width*scale)),height = Math.max(1,Math.floor(size.height*scale));
       const raw = await pdfium({ op:"render",key:doc.key,index,width,height });
-      const png = PNG.sync.write({width,height,data:Buffer.from(raw.data)} as PNG,{colorType:2,deflateLevel:4});
-      if(png.length<=MAX_IMAGE_BYTES) return {data:png.toString("base64"),width,height};
-      scale *= Math.min(0.8,Math.sqrt(MAX_IMAGE_BYTES/png.length)*0.9);
+      const data = Buffer.from(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength);
+      // Skip the costly second encoding for photographic content. Keep simple
+      // text/line-art lossless, using JPEG only for large lossless payloads.
+      let mimeType: Raster["mimeType"] = "image/png";
+      let image:Buffer;
+      if(imageHeavy(data,width,height)) {
+        image=encodeJpeg({width,height,data},86).data;
+        mimeType="image/jpeg";
+      } else {
+        image=PNG.sync.write({width,height,data} as PNG,{colorType:2,deflateLevel:1,filterType:1});
+        if(image.length>MAX_IMAGE_BYTES){
+          const jpeg=encodeJpeg({width,height,data},86).data;
+          if(jpeg.length<image.length){image=jpeg;mimeType="image/jpeg";}
+        }
+      }
+      if(image.length<=MAX_IMAGE_BYTES) return cache(cacheKey,{data:image.toString("base64"),width,height,mimeType});
+      scale *= Math.min(0.8,Math.sqrt(MAX_IMAGE_BYTES/image.length)*0.9);
     }
     throw new Error("Could not render page within the size limit.");
   });
@@ -112,4 +163,4 @@ export function searchDocument(root:string,path:string,revision:string,from:numb
   });
 }
 
-export function shutdownReader(){current=undefined;shutdownPdfium();}
+export function shutdownReader(){current=undefined;rasterCache.clear();cacheBytes=0;shutdownPdfium();}

@@ -3,8 +3,8 @@
 A PDF-only file panel for [Paseo](https://github.com/getpaseo/paseo), with full-document text search, highlighted matches, continuous vertical scrolling, and a responsive React Native interface.
 
 - Search and navigate matches across all pages.
-- Continuous scroll, page jump, fit-to-width, and zoom controls.
-- Lazy rendering with PDFium WebAssembly on the daemon; no Office converter or external PDF command.
+- Continuous vertical scroll, a shared horizontal scrollbar when zoomed, page jump, fit-to-width, and zoom controls.
+- Priority rendering of visible pages, adjacent-page prefetch, and bounded in-memory page caching; no Office converter or external PDF command.
 - Designed for desktop, web, iPhone and Android. Native-device testing is still pending.
 
 ## Install directly from GitHub
@@ -16,6 +16,12 @@ paseo plugin install https://github.com/akikuno/paseo-pdf-reader.git
 ```
 
 Or paste `https://github.com/akikuno/paseo-pdf-reader.git` into **Plugin source** in Settings → Plugins and select **Install plugin**. Paseo runs the manifest's pinned dependency installation automatically. Open a PDF in Files → Open with → PDF Reader.
+
+For an existing installation, update it with:
+
+```sh
+paseo plugin update paseo-pdf-reader
+```
 
 Requires Paseo 0.13.0 or later and Node.js 22+ with npm on the daemon. The initial installation needs internet access. See [verification](docs/VERIFICATION.md) and the limitations below.
 
@@ -33,9 +39,9 @@ PaseoのSettings → PluginsのPlugin sourceに上記のGitHub URLを入力し�
 
 - PDF全ページの文字列検索（大文字・小文字を区別せず、空白や改行をまたぐ語句も検索）
 - 検索件数、検索箇所のハイライト、前後の一致へのジャンプ、ページ番号と抜粋
-- ページ間を途切れずに縦スクロール・ページジャンプ・幅に合わせた表示・拡大/縮小（100〜250%）
+- ページ間を途切れずに縦スクロール・ページジャンプ・幅に合わせた表示・拡大/縮小（100〜250%）、拡大時の画面下部の横スクロールバー（全ページ共通）
 - React Nativeベースのファイルパネル。PC・Web・iPhone・Androidで同一コードを利用
-- 表示付近のページだけをレンダリング。PDFの変更を監視し、再読み込み
+- 表示中のページを優先して描画し、前後のページを先読み。描画済みの画像をキャッシュし、読み戻しを高速化。PDFの変更を監視し、再読み込み
 - WindowsでOffice変換ツールや外部PDFコマンドをインストールする必要なし
 
 ## Windows (PowerShell)のローカルインストール（任意）
@@ -70,7 +76,7 @@ iPhone・Android側にはプラグインを別途インストールする必要�
 - ‹ / ›：前/次の検索結果
 - Go：入力したページへジャンプ
 - Fit：ページ幅に合わせる
-- − / +：拡大・縮小。拡大時は各ページ内で横にもスクロールできます
+- − / +：拡大・縮小。拡大時は画面下部の横スクロールバーで左右に移動できます。横位置はページ間で共通です
 - ↻：再読み込み
 
 ## 開発・検証
@@ -81,7 +87,7 @@ npm run typecheck
 npm test
 ```
 
-テストは合成PDFをPDFiumで実際にレンダリングし、PNGと文字列・検索座標を確認します。
+テストは合成PDFをPDFiumで実際にレンダリングし、PNG/JPEGと文字列・検索座標、キャッシュ、回転・切り抜きページの寸法を確認します。
 Paseoの設定やユーザーワークスペースのファイルを書き換えません。
 
 ## 安全性・制約
@@ -93,7 +99,7 @@ Paseoの設定やユーザーワークスペースのファイルを書き換え
 - 文字検索はPDF内のテキスト層が対象です。OCRを実装していないため、画像だけのスキャンPDFは検索できません。暗号化・パスワード保護PDFには非対応です。
 - 1回の検索で全ページを走査します。非常に多い一致は全件数を集計しますが、先頭3000件まで表示・移動・ハイライトできます。
 - PDFの内部文字順や文字マッピングによって検索できない箇所、分割された語句があります。回転や特殊なページでハイライト位置がずれる可能性もあります。
-- 本版は0.1.0の初期版です。Windows、iPhone、Androidの実機上の最終確認は利用者環境で行ってください。ズームはボタン操作で、ピンチジェスチャーには対応していません。
+- 本版は0.2.0です。画像の多いページは転送量を削減するためJPEGを選択する場合があり、一部の細部に圧縮による画質低下が生じる可能性があります。Windows、iPhone、Androidの実機上の最終確認は利用者環境で行ってください。ズームはボタン操作で、ピンチジェスチャーには対応していません。
 - プラグイン本体と依存関係の初回取得にはインターネット接続が必要です。
 
 ## ライセンス

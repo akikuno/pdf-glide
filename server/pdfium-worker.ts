@@ -16,6 +16,7 @@ export type PdfiumRequest =
   | { op: "open"; key: string; bytes: Uint8Array; password?: string }
   | { op: "close"; key: string }
   | { op: "size"; key: string; index: number }
+  | { op: "sizes"; key: string; count: number }
   | { op: "render"; key: string; index: number; width: number; height: number }
   | { op: "text"; key: string; index: number }
   | { op: "boxes"; key: string; index: number; ranges: [start: number, count: number][] };
@@ -24,6 +25,7 @@ export interface PdfiumResults {
   open: { pageCount: number };
   close: null;
   size: { width: number; height: number };
+  sizes: { width: number; height: number }[];
   render: { data: Uint8Array };
   text: { text: string };
   boxes: { boxes: SearchBox[][] };
@@ -216,6 +218,21 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
     return withPage(module, key, index, (page) => ({ width: module._FPDF_GetPageWidth(page), height: module._FPDF_GetPageHeight(page) }));
   }
 
+  // The document-level API reads page geometry without parsing page content streams.
+  function sizes(module: Module, key: string, count: number) {
+    const ptr = module.wasmExports.malloc(16);
+    const document = held(key).document;
+    try {
+      return Array.from({ length: count }, (_, index) => {
+        if (ptr && module._FPDF_GetPageSizeByIndex?.(document, index, ptr, ptr + 8)) {
+          const [width, height] = new Float64Array(module.HEAPU8.buffer, ptr, 2);
+          return { width: width!, height: height! };
+        }
+        return size(module, key, index);
+      });
+    } finally { if (ptr) module.wasmExports.free(ptr); }
+  }
+
   function run(module: Module, request: PdfiumRequest): { value?: unknown; failure?: PdfiumFailure } {
     switch (request.op) {
       case "open":
@@ -224,6 +241,8 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
         return { value: close(module, request.key) };
       case "size":
         return { value: size(module, request.key, request.index) };
+      case "sizes":
+        return { value: sizes(module, request.key, request.count) };
       case "render":
         return { value: render(module, request.key, request.index, request.width, request.height) };
       case "text":
