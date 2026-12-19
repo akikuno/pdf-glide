@@ -7,7 +7,7 @@ import { build } from "esbuild";
 // Exercise the same bundled worker arrangement the Paseo host uses.
 const buildDir=await mkdtemp(join(tmpdir(),"pdf-reader-build-"));
 await build({entryPoints:["server/documents.ts","shared/search.ts","server/paths.ts"],outdir:buildDir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"},logLevel:"warning"});
-const {openDocument,renderPage,searchDocument,shutdownReader}=await import(join(buildDir,"server/documents.cjs"));
+const {openDocument,renderPage,searchDocument,documentOutline,pageText,shutdownReader}=await import(join(buildDir,"server/documents.cjs"));
 const {findText}=await import(join(buildDir,"shared/search.cjs"));
 const {resolvePdf}=await import(join(buildDir,"server/paths.cjs"));
 function fixture(texts, extra=""){
@@ -78,6 +78,24 @@ test("image-heavy pages use JPEG and cached pages survive document switches",asy
   assert.strictEqual(await renderPage(root,"image.pdf",doc.revision,0,400),image);
   await writeFile(join(root,"image.pdf"),fixture(["Changed"]));
   await assert.rejects(renderPage(root,"image.pdf",doc.revision,0,400),/changed/);
+});
+test("optional contents, page text and rotated raster",async()=>{
+  const objects=["<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  const text="BT /F1 20 Tf 50 700 Td (Hello from PDF) Tj ET";
+  objects.push(`<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+    "<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>",
+    "<< /Title (Introduction) /Parent 6 0 R /Dest [3 0 R /Fit] >>");
+  await writeFile(join(root,"outline.pdf"),makePdf(objects));
+  const doc=await openDocument(root,"outline.pdf");
+  assert.deepEqual(await documentOutline(root,"outline.pdf",doc.revision),[{title:"Introduction",page:0,depth:0}]);
+  assert.match((await pageText(root,"outline.pdf",doc.revision,0)).text,/Hello from PDF/);
+  const rotated=await renderPage(root,"outline.pdf",doc.revision,0,800,1);
+  assert.ok(rotated.width>rotated.height);
+  const straight=await renderPage(root,"outline.pdf",doc.revision,0,800,0);
+  assert.ok(straight.width<straight.height);
+  assert.notEqual(straight.data,rotated.data);
 });
 test("search all pages, repeated terms, highlight geometry, no matches",async()=>{
   const r=await searchDocument(root,"sample.pdf",revision,0,"phenotype");

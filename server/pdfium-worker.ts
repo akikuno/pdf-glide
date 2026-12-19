@@ -17,7 +17,8 @@ export type PdfiumRequest =
   | { op: "close"; key: string }
   | { op: "size"; key: string; index: number }
   | { op: "sizes"; key: string; count: number }
-  | { op: "render"; key: string; index: number; width: number; height: number }
+  | { op: "render"; key: string; index: number; width: number; height: number; rotation?: number }
+  | { op: "outline"; key: string }
   | { op: "text"; key: string; index: number }
   | { op: "boxes"; key: string; index: number; ranges: [start: number, count: number][] };
 
@@ -27,6 +28,7 @@ export interface PdfiumResults {
   size: { width: number; height: number };
   sizes: { width: number; height: number }[];
   render: { data: Uint8Array };
+  outline: { title: string; page: number | null; depth: number }[];
   text: { text: string };
   boxes: { boxes: SearchBox[][] };
 }
@@ -146,7 +148,7 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
     return null;
   }
 
-  function render(module: Module, key: string, index: number, width: number, height: number) {
+  function render(module: Module, key: string, index: number, width: number, height: number, rotation = 0) {
     return withPage(module, key, index, (page) => {
       const size = width * height * 4;
       const pixels = module.wasmExports.malloc(size);
@@ -154,7 +156,7 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
       const bitmap = module._FPDFBitmap_CreateEx(width, height, BGRA, pixels, width * 4);
       try {
         module._FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffff);
-        module._FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, RENDER_FLAGS);
+        module._FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, rotation, RENDER_FLAGS);
         return { data: module.HEAPU8.slice(pixels, pixels + size) };
       } finally {
         module._FPDFBitmap_Destroy(bitmap);
@@ -233,6 +235,43 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
     } finally { if (ptr) module.wasmExports.free(ptr); }
   }
 
+  // Bookmarks are optional and loaded only when the user opens the Contents panel.
+  function outline(module: Module, key: string) {
+    const document = held(key).document;
+    const count = module._FPDF_GetPageCount(document);
+    const result: {title:string;page:number|null;depth:number}[]=[];
+    const visited=new Set<number>();
+    function visit(parent:number,depth:number) {
+      if(depth>24)return;
+      let bookmark=module._FPDFBookmark_GetFirstChild(document,parent);
+      while(bookmark&&result.length<2000&&!visited.has(bookmark)){
+        visited.add(bookmark);
+        const length=module._FPDFBookmark_GetTitle(bookmark,0,0);
+        let title="Untitled";
+        if(length>2&&length<=8192){
+          const ptr=module.wasmExports.malloc(length);
+          if(ptr){
+            try{
+              if(module._FPDFBookmark_GetTitle(bookmark,ptr,length)===length)
+                title=utf16.decode(module.HEAPU8.subarray(ptr,ptr+length-2))||title;
+            }finally{module.wasmExports.free(ptr);}
+          }
+        }
+        let dest=module._FPDFBookmark_GetDest(document,bookmark);
+        if(!dest){
+          const action=module._FPDFBookmark_GetAction(bookmark);
+          if(action&&module._FPDFAction_GetType(action)===1)dest=module._FPDFAction_GetDest(document,action);
+        }
+        const page=dest?module._FPDFDest_GetDestPageIndex(document,dest):-1;
+        result.push({title,page:page>=0&&page<count?page:null,depth});
+        visit(bookmark,depth+1);
+        bookmark=module._FPDFBookmark_GetNextSibling(document,bookmark);
+      }
+    }
+    visit(0,0);
+    return result;
+  }
+
   function run(module: Module, request: PdfiumRequest): { value?: unknown; failure?: PdfiumFailure } {
     switch (request.op) {
       case "open":
@@ -244,7 +283,9 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
       case "sizes":
         return { value: sizes(module, request.key, request.count) };
       case "render":
-        return { value: render(module, request.key, request.index, request.width, request.height) };
+        return { value: render(module, request.key, request.index, request.width, request.height, request.rotation) };
+      case "outline":
+        return { value: outline(module, request.key) };
       case "text":
         return { value: text(module, request.key, request.index) };
       case "boxes":

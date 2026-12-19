@@ -12,10 +12,19 @@ export const openRpc = defineRpc({
   output: z.object({ revision: z.string(), pages: z.array(dimension).min(1) }),
 });
 export const pageRpc = defineRpc({
-  name: "pdf.page", input: z.object({ ...versioned, page, width: z.number().int().min(200).max(2200) }),
+  name: "pdf.page", input: z.object({ ...versioned, page, width: z.number().int().min(200).max(2200), rotation: z.number().int().min(0).max(3).default(0) }),
   output: z.object({ data: z.string(), width: z.number(), height: z.number(), mimeType: z.enum(["image/png","image/jpeg"]) }),
 });
 export const searchRpc = defineRpc({
   name: "pdf.search", input: z.object({ ...versioned, from: page, query: z.string().min(1).max(300), skip: page.default(0) }),
   output: z.object({ hits: z.array(hitSchema), totalOnBatch: page, next: page.nullable(), nextSkip: page, scanned: page }),
+});
+
+export const outlineRpc=defineRpc({
+  name:"pdf.outline",input:z.object(versioned),
+  output:z.array(z.object({title:z.string(),page:page.nullable(),depth:page})),
+});
+export const textRpc=defineRpc({
+  name:"pdf.text",input:z.object({...versioned,page}),
+  output:z.object({text:z.string(),truncated:z.boolean()}),
 });

@@ -103,20 +103,21 @@ function imageHeavy(data:Buffer,width:number,height:number) {
   }
   return transitions>samples*0.04;
 }
-export function renderPage(root:string,path:string,revision:string,index:number,targetWidth:number) {
+export function renderPage(root:string,path:string,revision:string,index:number,targetWidth:number,rotation=0) {
   return execute(async () => {
     const file = await resolvePdf(root,path);
     if(file.revision!==revision) throw new Error("PDF changed; reload it.");
-    const cacheKey = JSON.stringify([file.path, file.revision, index, targetWidth]);
+    const cacheKey = JSON.stringify([file.path, file.revision, index, targetWidth, rotation]);
     const cached = getCached(cacheKey);
     if (cached) return cached;
     const doc = await load(root,path,revision,file);
     ensurePage(doc,index);
-    const size = doc.pages?.[index] ?? await pdfium({ op:"size",key:doc.key,index });
+    const original = doc.pages?.[index] ?? await pdfium({ op:"size",key:doc.key,index });
+    const size=rotation%2?{width:original.height,height:original.width}:original;
     let scale = Math.min(targetWidth/size.width, 2600/Math.max(size.width,size.height), Math.sqrt(4_500_000/(size.width*size.height)));
     for(let attempt=0; attempt<6; attempt++) {
       const width = Math.max(1,Math.floor(size.width*scale)),height = Math.max(1,Math.floor(size.height*scale));
-      const raw = await pdfium({ op:"render",key:doc.key,index,width,height });
+      const raw = await pdfium({ op:"render",key:doc.key,index,width,height,rotation });
       const data = Buffer.from(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength);
       // Skip the costly second encoding for photographic content. Keep simple
       // text/line-art lossless, using JPEG only for large lossless payloads.
@@ -136,6 +137,20 @@ export function renderPage(root:string,path:string,revision:string,index:number,
       scale *= Math.min(0.8,Math.sqrt(MAX_IMAGE_BYTES/image.length)*0.9);
     }
     throw new Error("Could not render page within the size limit.");
+  });
+}
+export function documentOutline(root:string,path:string,revision:string) {
+  return execute(async()=> {
+    const doc=await load(root,path,revision);
+    return pdfium({op:"outline",key:doc.key});
+  });
+}
+export function pageText(root:string,path:string,revision:string,index:number) {
+  return execute(async()=>{
+    const doc=await load(root,path,revision);
+    ensurePage(doc,index);
+    const {text}=await pdfium({op:"text",key:doc.key,index});
+    return {text:text.slice(0,200000),truncated:text.length>200000};
   });
 }
 export function searchDocument(root:string,path:string,revision:string,from:number,query:string,skip=0) {

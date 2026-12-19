@@ -1,15 +1,28 @@
 import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
-import { FlatList, ScrollView } from "@getpaseo/plugin/client/ui";
+import { FlatList, ScrollView, copyText } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData,useQuery } from "@tanstack/react-query";
 import { memo,useState,useEffect,useMemo,useRef,useCallback } from "react";
 import { View,Text,TextInput,Pressable,Image,ActivityIndicator,PixelRatio, type FlatList as NativeList, type ScrollView as NativeScroll, type NativeSyntheticEvent,type NativeScrollEvent } from "react-native";
-import { openRpc,pageRpc,searchRpc,type Hit } from "../shared/rpc";
+import { openRpc,pageRpc,searchRpc,outlineRpc,textRpc,type Hit } from "../shared/rpc";
 
 type Colors = PluginFilePanelProps["theme"]["colors"];
 type Dimensions = {width:number;height:number};
 type Source = {workspaceId:string;path:string;revision:string};
 const LABEL_HEIGHT=24, PAGE_GAP=10;
 const EMPTY_HITS:Hit[]=[];
+type ReadingPosition={page:number;selected:number;fraction:number;zoom:number;fit:"width"|"page";rotation:number;x:number};
+const positions=new Map<string,ReadingPosition>();
+function readPosition(value:unknown):ReadingPosition {
+  const p=value as Partial<ReadingPosition>|null;
+  const number=(n:unknown,min:number,max:number,fallback:number)=>typeof n==="number"&&Number.isFinite(n)?Math.min(max,Math.max(min,n)):fallback;
+  return {page:Math.floor(number(p?.page,0,2999,0)),selected:Math.floor(number(p?.selected??p?.page,0,2999,0)),fraction:number(p?.fraction,0,1,0),zoom:number(p?.zoom,1,2.5,1),fit:p?.fit==="page"?"page":"width",rotation:Math.floor(number(p?.rotation,0,3,0)),x:number(p?.x,0,5000,0)};
+}
+function rotateBox(b:{x:number;y:number;width:number;height:number},r:number){
+  if(r===1)return {x:1-b.y-b.height,y:b.x,width:b.height,height:b.width};
+  if(r===2)return {x:1-b.x-b.width,y:1-b.y-b.height,width:b.width,height:b.height};
+  if(r===3)return {x:b.y,y:1-b.x-b.width,width:b.height,height:b.width};
+  return b;
+}
 const formatError=(e:unknown)=>e instanceof Error?e.message:String(e);
 function Button({label,accessibilityLabel,onPress,disabled=false,c,primary=false}:{label:string;accessibilityLabel?:string;onPress:()=>void;disabled?:boolean;c:Colors;primary?:boolean}){
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel??label} accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
@@ -23,29 +36,40 @@ function Message({text,c,retry}:{text:string;c:Colors;retry?:()=>void}){
     {retry&&<Button c={c} label="Retry" onPress={retry}/>}
   </View>;
 }
-export function PdfReader({file,workspaceId,theme}:PluginFilePanelProps){
+export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
   const [refresh,setRefresh]=useState(0);
+  const id=workspaceId+"\0"+file.path;
+  const last=useRef(positions.get(id)??readPosition(tab?.state));
+  const tabRef=useRef(tab);tabRef.current=tab;
+  const persistTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const remember=useCallback((p:ReadingPosition)=>{
+    last.current=p;positions.delete(id);positions.set(id,p);
+    if(positions.size>80)positions.delete(positions.keys().next().value!);
+    clearTimeout(persistTimer.current);
+    persistTimer.current=setTimeout(()=>{try{tabRef.current?.setState(p);}catch{}},450);
+  },[id]);
+  useEffect(()=>()=>{clearTimeout(persistTimer.current);},[]);
   const open=useRpc(openRpc);
   const c=theme.colors;
-  const res=useQuery({queryKey:["pdf-reader.open",workspaceId,file.path,refresh],queryFn:()=>open({workspaceId,path:file.path}),retry:false,staleTime:Infinity,gcTime:30000});
+  const res=useQuery({queryKey:["pdf-reader.open",workspaceId,file.path,refresh],queryFn:()=>open({workspaceId,path:file.path}),retry:false,staleTime:Infinity,gcTime:30000,placeholderData:keepPreviousData});
   useEffect(()=>file.watch(event=>{if(event.type==="changed"||event.type==="deleted")setRefresh(v=>v+1);}),[file]);
   return <View style={{flex:1,minHeight:0,backgroundColor:c.surface0}}>
     {res.isPending?<View style={{flex:1,alignItems:"center",justifyContent:"center",gap:8}}><ActivityIndicator color={c.accent}/><Text style={{color:c.foregroundMuted}}>Opening PDF…</Text></View>:
      res.error?<Message c={c} text={formatError(res.error)} retry={()=>setRefresh(v=>v+1)}/>:
-     res.data?<ReadyReader key={workspaceId+"\0"+file.path+"\0"+res.data.revision} c={c} source={{workspaceId,path:file.path,revision:res.data.revision}} pages={res.data.pages} reload={()=>setRefresh(v=>v+1)}/>:null}
+     res.data?<ReadyReader key={workspaceId+"\0"+file.path+"\0"+res.data.revision} c={c} source={{workspaceId,path:file.path,revision:res.data.revision}} pages={res.data.pages} initial={last.current} remember={remember} reload={()=>setRefresh(v=>v+1)}/>:null}
   </View>;
 }
 
-const Page=memo(function Page({index,source,width,height,viewport,boxes,active,c,enabled}:{index:number;source:Source;width:number;height:number;viewport:number;boxes:Hit[];active:Hit|undefined;c:Colors;enabled:boolean}){
+const Page=memo(function Page({index,source,width,height,viewport,boxes,active,c,enabled,rotation}:{index:number;source:Source;width:number;height:number;viewport:number;boxes:Hit[];active:Hit|undefined;c:Colors;enabled:boolean;rotation:number}){
   const render=useRpc(pageRpc);
   const pixels=Math.max(200,Math.min(2200,Math.ceil(width*Math.min(2,PixelRatio.get())/128)*128));
-  const q=useQuery({queryKey:["pdf-reader.page",source.workspaceId,source.path,source.revision,index,pixels],
-    queryFn:()=>render({...source,page:index,width:pixels}),staleTime:Infinity,gcTime:60000,retry:false,enabled,placeholderData:keepPreviousData});
+  const q=useQuery({queryKey:["pdf-reader.page",source.workspaceId,source.path,source.revision,index,pixels,rotation],
+    queryFn:()=>render({...source,page:index,width:pixels,rotation}),staleTime:Infinity,gcTime:60000,retry:false,enabled,placeholderData:(prev,query)=>query?.queryKey.at(-1)===rotation?prev:undefined});
   const body=<View style={{width,height,backgroundColor:"#fff",position:"relative",overflow:"hidden"}}>
     {q.data?<Image accessibilityLabel={`PDF page ${index+1}`} source={{uri:`data:${q.data.mimeType??"image/png"};base64,${q.data.data}`}} style={{width,height}} resizeMode="stretch"/>:
      q.error?<Message c={{...c,foreground:"#182230"} as Colors} text={formatError(q.error)} retry={()=>void q.refetch()}/>:
      <View style={{flex:1,alignItems:"center",justifyContent:"center"}}><ActivityIndicator color="#52687d"/></View>}
-    {q.data&&boxes.map(hit=>hit.boxes.map((b,i)=><View key={hit.start+":"+i} pointerEvents="none" style={{position:"absolute",left:b.x*width,top:b.y*height,width:Math.max(2,b.width*width),height:Math.max(2,b.height*height),backgroundColor:active?.page===index&&active.start===hit.start?"rgba(255,153,38,0.52)":"rgba(255,225,38,0.40)",borderWidth:active?.page===index&&active.start===hit.start?1:0,borderColor:"#dc6900"}}/>))}
+    {q.data&&boxes.map(hit=>hit.boxes.map((box,i)=>{const b=rotateBox(box,rotation);return <View key={hit.start+":"+i} pointerEvents="none" style={{position:"absolute",left:b.x*width,top:b.y*height,width:Math.max(2,b.width*width),height:Math.max(2,b.height*height),backgroundColor:active?.page===index&&active.start===hit.start?"rgba(255,153,38,0.52)":"rgba(255,225,38,0.40)",borderWidth:active?.page===index&&active.start===hit.start?1:0,borderColor:"#dc6900"}}/>;}))}
   </View>;
   return <View style={{height:height+LABEL_HEIGHT+PAGE_GAP,width:viewport,alignItems:"center",paddingBottom:PAGE_GAP}}>
     <Text style={{height:LABEL_HEIGHT,lineHeight:LABEL_HEIGHT,fontSize:11,color:c.foregroundMuted}}>Page {index+1}</Text>
@@ -79,17 +103,62 @@ function HorizontalBar({c,viewport,contentWidth,offset,scrollTo}:{c:Colors;viewp
   </View>;
 }
 
-function ReadyReader({c,source,pages,reload}:{c:Colors;source:Source;pages:Dimensions[];reload:()=>void}){
+type ToolPanel="contents"|"thumbnails"|"text";
+function Contents({source,c,go}:{source:Source;c:Colors;go:(page:number)=>void}){
+  const fetch=useRpc(outlineRpc);
+  const q=useQuery({queryKey:["pdf-reader.outline",source.workspaceId,source.path,source.revision],queryFn:()=>fetch(source),staleTime:Infinity,gcTime:60000,retry:false});
+  if(q.isPending)return <Message c={c} text="Loading contents…"/>;
+  if(q.error)return <Message c={c} text={formatError(q.error)} retry={()=>void q.refetch()}/>;
+  if(!q.data?.length)return <Message c={c} text="This PDF has no embedded contents. Try page thumbnails instead."/>;
+  return <FlatList style={{flex:1}} data={q.data} keyExtractor={(_,i)=>String(i)} initialNumToRender={14} windowSize={5}
+    renderItem={({item})=><Pressable accessibilityRole="button" disabled={item.page===null} onPress={()=>{if(item.page!==null)go(item.page);}}
+      style={{paddingVertical:12,paddingLeft:12+Math.min(6,item.depth)*12,paddingRight:12,borderBottomWidth:1,borderColor:c.border,flexDirection:"row",alignItems:"center",gap:10}}>
+      <Text style={{flex:1,color:c.foreground,fontSize:14}}>{item.title}</Text>
+      {item.page!==null&&<Text style={{color:c.foregroundMuted}}>{item.page+1}</Text>}
+    </Pressable>}/>;
+}
+function TextPanel({source,page,c}:{source:Source;page:number;c:Colors}){
+  const fetch=useRpc(textRpc);
+  const q=useQuery({queryKey:["pdf-reader.text",source.workspaceId,source.path,source.revision,page],queryFn:()=>fetch({...source,page}),staleTime:Infinity,gcTime:60000,retry:false});
+  const [status,setStatus]=useState("");
+  if(q.isPending)return <Message c={c} text="Extracting page text…"/>;
+  if(q.error)return <Message c={c} text={formatError(q.error)} retry={()=>void q.refetch()}/>;
+  if(!q.data?.text.trim())return <Message c={c} text="This page has no selectable text. Scanned images require OCR."/>;
+  return <View style={{flex:1,padding:12,gap:8}}>
+    <Button c={c} label="Copy page text" onPress={()=>{void copyText(q.data!.text).then(()=>setStatus("Copied")).catch(e=>setStatus(formatError(e)));}}/>
+    {!!status&&<Text style={{color:c.foregroundMuted}}>{status}</Text>}
+    {q.data.truncated&&<Text style={{color:c.foregroundMuted}}>Showing the first 200,000 characters.</Text>}
+    <ScrollView style={{flex:1}}><Text selectable style={{color:c.foreground,fontSize:15,lineHeight:22}}>{q.data.text}</Text></ScrollView>
+  </View>;
+}
+const Thumbnail=memo(function Thumbnail({source,index,page,c,go}:{source:Source;index:number;page:Dimensions;c:Colors;go:(page:number)=>void}){
+  const render=useRpc(pageRpc);
+  const q=useQuery({queryKey:["pdf-reader.page",source.workspaceId,source.path,source.revision,index,200,0],queryFn:()=>render({...source,page:index,width:200,rotation:0}),staleTime:Infinity,gcTime:20000,retry:false});
+  const width=Math.min(115,116*page.width/page.height),height=Math.min(116,115*page.height/page.width);
+  return <Pressable accessibilityRole="button" accessibilityLabel={`Open page ${index+1}`} onPress={()=>go(index)} style={{height:142,flexDirection:"row",alignItems:"center",padding:10,gap:16,borderBottomWidth:1,borderColor:c.border}}>
+    <View style={{width:120,height:120,justifyContent:"center",alignItems:"center"}}>
+      {q.data?<Image accessibilityLabel={`Thumbnail page ${index+1}`} source={{uri:`data:${q.data.mimeType};base64,${q.data.data}`}} style={{width,height,backgroundColor:"#fff"}} resizeMode="contain"/>:q.error?<Text style={{color:c.foregroundMuted}}>Preview unavailable</Text>:<ActivityIndicator color={c.accent}/>}
+    </View><Text style={{color:c.foreground}}>Page {index+1}</Text>
+  </Pressable>;
+});
+function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:Source;pages:Dimensions[];initial:ReadingPosition;remember:(p:ReadingPosition)=>void;reload:()=>void}){
+  const saved=useRef({...initial,page:Math.min(pages.length-1,initial.page),selected:Math.min(pages.length-1,initial.selected)}).current;
+  const fraction=useRef(saved.fraction);
+  const restored=useRef(false);
+  const [fit,setFit]=useState(saved.fit);
+  const [rotation,setRotation]=useState(saved.rotation);
+  const [more,setMore]=useState(false);
+  const [panel,setPanel]=useState<ToolPanel|null>(null);
   const list=useRef<NativeList<number>>(null);
   const horizontal=useRef<NativeScroll>(null);
   const [readingHeight,setReadingHeight]=useState(0);
-  const [horizontalOffset,setHorizontalOffset]=useState(0);
-  const [top,setTop]=useState(0);
-  const [bottom,setBottom]=useState(0);
+  const [horizontalOffset,setHorizontalOffset]=useState(saved.x);
+  const [top,setTop]=useState(saved.page);
+  const [bottom,setBottom]=useState(saved.page);
   const [prefetch,setPrefetch]=useState<{first:number;last:number}|null>(null);
   const [viewport,setViewport]=useState(0);
-  const [zoom,setZoom]=useState(1);
-  const [current,setCurrent]=useState(0);
+  const [zoom,setZoom]=useState(saved.zoom);
+  const [current,setCurrent]=useState(saved.selected);
   const [jump,setJump]=useState("");
   const [draft,setDraft]=useState("");
   const [request,setRequest]=useState<{query:string;id:number}|null>(null);
@@ -105,16 +174,21 @@ function ReadyReader({c,source,pages,reload}:{c:Colors;source:Source;pages:Dimen
   const token=useRef(0);
   const sequence=useRef(0);
   const layout=useMemo(()=>{
-    const width=Math.max(1,Math.min(1100,viewport-16))*zoom;
-    const rows: {offset:number;length:number;height:number}[]=[];
-    let offset=0;
-    for(const page of pages){const height=Math.max(1,width*page.height/page.width);const length=height+LABEL_HEIGHT+PAGE_GAP;rows.push({offset,length,height});offset+=length;}
-    return {width,rows};
-  },[pages,viewport,zoom]);
+    const base=Math.max(1,Math.min(1100,viewport-16));
+    const rows: {offset:number;length:number;height:number;width:number}[]=[];
+    let offset=0,maxWidth=1;
+    for(const page of pages){
+      const ratio=rotation%2?page.width/page.height:page.height/page.width;
+      const width=Math.max(1,fit==="page"&&readingHeight>0?Math.min(base,(readingHeight-LABEL_HEIGHT-PAGE_GAP)/ratio):base)*zoom;
+      const height=Math.max(1,width*ratio);
+      const length=height+LABEL_HEIGHT+PAGE_GAP;rows.push({offset,length,height,width});offset+=length;maxWidth=Math.max(maxWidth,width);
+    }
+    return {width:maxWidth,rows};
+  },[pages,viewport,zoom,fit,rotation,fit==="page"?readingHeight:0]);
   const contentWidth=Math.max(viewport,layout.width+16);
   const overflow=Math.max(0,contentWidth-viewport);
   const scrollToX=useCallback((x:number)=>{horizontal.current?.scrollTo({x:Math.max(0,Math.min(overflow,x)),y:0,animated:false});setHorizontalOffset(Math.max(0,Math.min(overflow,x)));},[overflow]);
-  useEffect(()=>{if(horizontalOffset>overflow)scrollToX(overflow);},[overflow,horizontalOffset,scrollToX]);
+  useEffect(()=>{if(viewport>0&&restored.current&&horizontalOffset>overflow)scrollToX(overflow);},[viewport,overflow,horizontalOffset,scrollToX]);
   const indexAt=useCallback((y:number)=>{
     let low=0,high=layout.rows.length-1;
     while(low<high){const middle=Math.ceil((low+high)/2);if(layout.rows[middle].offset<=y)low=middle;else high=middle-1;}
@@ -137,21 +211,43 @@ function ReadyReader({c,source,pages,reload}:{c:Colors;source:Source;pages:Dimen
     const row=layout.rows[index];
     if(row&&viewport>0){
       list.current?.scrollToOffset({offset:row.offset+Math.max(0,Math.min(row.height-10,y*row.height)),animated:false});
+      fraction.current=Math.max(0,Math.min(row.height-10,y*row.height))/row.length;
       setCurrent(index);
       setTop(index);
       setBottom(indexAt(row.offset+Math.max(0,Math.min(row.height-10,y*row.height))+Math.max(0,readingHeight-12)));
+      if(restored.current)remember({page:index,selected:index,fraction:fraction.current,...positionRef.current});
     }
-  },[layout,pages.length,viewport,indexAt,readingHeight]);
+  },[layout,pages.length,viewport,indexAt,readingHeight,remember]);
   const previousLayout=useRef(layout);
-  useEffect(()=>{if(previousLayout.current!==layout){previousLayout.current=layout;if(viewport>0)go(current);}},[layout,viewport,go,current]);
+  useEffect(()=>{
+    if(!viewport||!readingHeight)return;
+    if(!restored.current){
+      const frame=setTimeout(()=>{
+        const row=layout.rows[saved.page];
+        const offset=row.offset+saved.fraction*row.length;
+        list.current?.scrollToOffset({offset,animated:false});
+        fraction.current=saved.fraction;
+        setTop(saved.page);setBottom(indexAt(offset+Math.max(0,readingHeight-12)));setCurrent(saved.selected);
+        scrollToX(saved.x);previousLayout.current=layout;restored.current=true;
+      },30);
+      return()=>clearTimeout(frame);
+    }
+    if(previousLayout.current!==layout){previousLayout.current=layout;go(top,fraction.current*layout.rows[top].length/layout.rows[top].height);}
+  },[layout,viewport,readingHeight,go,top,saved,scrollToX,indexAt]);
+  const positionRef=useRef({zoom,fit,rotation,x:horizontalOffset});
+  positionRef.current={zoom,fit,rotation,x:horizontalOffset};
+  useEffect(()=>{if(restored.current)remember({page:top,selected:current,fraction:fraction.current,...positionRef.current});},[top,current,zoom,fit,rotation,horizontalOffset,remember]);
   const scroll=useCallback((e:NativeSyntheticEvent<NativeScrollEvent>)=>{
-    const y=e.nativeEvent.contentOffset.y+12;
+    const y=e.nativeEvent.contentOffset.y;
     let low=indexAt(y);
     setTop(low);
+    const actual=low;
+    fraction.current=Math.max(0,Math.min(1,(y-layout.rows[low].offset)/layout.rows[low].length));
     setBottom(indexAt(y+Math.max(0,e.nativeEvent.layoutMeasurement.height-24)));
     if(e.nativeEvent.contentOffset.y+e.nativeEvent.layoutMeasurement.height>=e.nativeEvent.contentSize.height-8)low=pages.length-1;
     setCurrent(low);
-  },[indexAt,pages.length]);
+    if(restored.current)remember({page:actual,selected:low,fraction:fraction.current,...positionRef.current});
+  },[indexAt,pages.length,layout,remember]);
   const searchRef=useRef(search);
   searchRef.current=search;
   useEffect(()=>{
@@ -176,13 +272,13 @@ function ReadyReader({c,source,pages,reload}:{c:Colors;source:Source;pages:Dimen
   },[request,source.workspaceId,source.path,source.revision]);
   const firstHit=hits[0];
   const jumped=useRef(0);
-  useEffect(()=>{if(request&&firstHit&&viewport>0&&jumped.current!==request.id){jumped.current=request.id;go(firstHit.page,Math.max(0,(firstHit.boxes[0]?.y??0)-0.12));}},[request,firstHit,viewport,go]);
+  useEffect(()=>{if(request&&firstHit&&viewport>0&&jumped.current!==request.id){jumped.current=request.id;go(firstHit.page,Math.max(0,(firstHit.boxes[0]?rotateBox(firstHit.boxes[0],rotation).y:0)-0.12));}},[request,firstHit,viewport,go,rotation]);
   const start=()=>{const query=draft.trim();if(query){token.current++;setRequest({query,id:++sequence.current});}};
   const cancel=()=>{token.current++;setRequest(null);setSearching(false);setHits([]);setActive(0);setTotal(0);setScanned(0);setSearchError("");setTruncated(false);};
   const move=(d:number)=>{
     if(!hits.length)return;
     const index=(active+d+hits.length)%hits.length;
-    setActive(index);const hit=hits[index];go(hit.page,Math.max(0,(hit.boxes[0]?.y??0)-0.12));
+    setActive(index);const hit=hits[index];go(hit.page,Math.max(0,(hit.boxes[0]?rotateBox(hit.boxes[0],rotation).y:0)-0.12));
   };
   const input={height:40,borderColor:c.border,borderRadius:7,borderWidth:1,color:c.foreground,backgroundColor:c.surface1,paddingHorizontal:10,fontSize:14};
   return <View style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>setViewport(Math.floor(e.nativeEvent.layout.width))}>
@@ -198,13 +294,21 @@ function ReadyReader({c,source,pages,reload}:{c:Colors;source:Source;pages:Dimen
         </View>
         <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
           <Button c={c} label="−" accessibilityLabel="Zoom out" disabled={zoom<=1} onPress={()=>setZoom(v=>Math.max(1,v-0.5))}/>
-          <Button c={c} label={zoom===1?"Fit width":Math.round(zoom*100)+"%"} accessibilityLabel="Fit page to width" onPress={()=>setZoom(1)}/>
+          <Button c={c} label={zoom===1?(fit==="width"?"Fit width":"Fit page"):Math.round(zoom*100)+"%"} accessibilityLabel="Fit page to width" onPress={()=>{setFit("width");setZoom(1);}}/>
           <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=2.5} onPress={()=>setZoom(v=>Math.min(2.5,v+0.5))}/>
           {viewport>0&&viewport<460&&<View style={{flex:1}}/>}
           <Button c={c} label="Find" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else setShowSearch(true);}}/>
+          <Button c={c} label="⋯" accessibilityLabel="More PDF tools" primary={more||!!panel} onPress={()=>{setMore(v=>!v);if(more)setPanel(null);}}/>
           {viewport>=460&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
         </View>
       </View>
+      {more&&<View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>
+        <Button c={c} label="Contents" primary={panel==="contents"} onPress={()=>setPanel(v=>v==="contents"?null:"contents")}/>
+        <Button c={c} label="Pages" accessibilityLabel="Page thumbnails" primary={panel==="thumbnails"} onPress={()=>setPanel(v=>v==="thumbnails"?null:"thumbnails")}/>
+        <Button c={c} label="Text" accessibilityLabel="Read page text" primary={panel==="text"} onPress={()=>setPanel(v=>v==="text"?null:"text")}/>
+        <Button c={c} label="Fit page" accessibilityLabel="Fit whole page" onPress={()=>{setPanel(null);setFit("page");setZoom(1);}}/>
+        <Button c={c} label="Rotate ↻" accessibilityLabel="Rotate clockwise" onPress={()=>{setPanel(null);setRotation(v=>(v+1)%4);}}/>
+      </View>}
       {showSearch&&<View style={{gap:6}}>
         <View style={{flexDirection:"row",gap:6,alignItems:"center"}}>
           <TextInput autoFocus accessibilityLabel="Search PDF text" placeholder="Search entire document" placeholderTextColor={c.foregroundMuted} style={[input,{flex:1,minWidth:0}]} value={draft} maxLength={300} onChangeText={v=>{setDraft(v);if(request)cancel();}} onSubmitEditing={start} returnKeyType="search"/>
@@ -225,13 +329,21 @@ function ReadyReader({c,source,pages,reload}:{c:Colors;source:Source;pages:Dimen
       {viewport>0&&readingHeight>0&&<ScrollView ref={horizontal} horizontal nestedScrollEnabled style={{flex:1}} contentContainerStyle={{height:readingHeight}}
         showsHorizontalScrollIndicator={false} scrollEventThrottle={32} onScroll={e=>setHorizontalOffset(e.nativeEvent.contentOffset.x)}>
         <View style={{width:contentWidth,height:readingHeight,flexShrink:0}}>
-          <FlatList ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
+          <FlatList ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialScrollIndex={indexAt(Math.min(layout.rows[saved.page].offset,Math.max(0,(layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length)-readingHeight)))} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
             nestedScrollEnabled keyboardShouldPersistTaps="handled" onScroll={scroll} getItemLayout={(_,index)=>({index,offset:layout.rows[index].offset,length:layout.rows[index].length})}
-            renderItem={({item})=><Page index={item} source={source} width={layout.width} height={layout.rows[item].height} viewport={contentWidth} c={c}
+            renderItem={({item})=><Page index={item} source={source} width={layout.rows[item].width} height={layout.rows[item].height} rotation={rotation} viewport={contentWidth} c={c}
               boxes={byPage.get(item)??EMPTY_HITS} active={hits[active]?.page===item?hits[active]:undefined}
-              enabled={item===current||(item>=top&&item<=bottom)||(prefetch!==null&&item>=prefetch.first&&item<=prefetch.last&&item>=top-1&&item<=bottom+1)}/>}/>
+              enabled={!panel&&(item===current||(item>=top&&item<=bottom)||(prefetch!==null&&item>=prefetch.first&&item<=prefetch.last&&item>=top-1&&item<=bottom+1))}/>}/>
         </View>
       </ScrollView>}
+      {panel&&<View style={{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:c.surface0}}>
+        <View style={{padding:8,borderBottomWidth:1,borderColor:c.border,flexDirection:"row",alignItems:"center",gap:8}}>
+          <Text style={{flex:1,fontSize:16,fontWeight:"600",color:c.foreground}}>{panel==="contents"?"Contents":panel==="text"?`Page ${current+1} text`:"Page thumbnails"}</Text>
+          <Button c={c} label="Close" accessibilityLabel="Close PDF tool" onPress={()=>setPanel(null)}/>
+        </View>
+        {panel==="contents"?<Contents c={c} source={source} go={p=>{setPanel(null);go(p);}}/>:panel==="text"?<TextPanel key={current} c={c} source={source} page={current}/>:<FlatList data={indexes} keyExtractor={i=>String(i)} initialScrollIndex={Math.min(current,Math.max(0,pages.length-Math.ceil(readingHeight/142)))} getItemLayout={(_,index)=>({index,length:142,offset:index*142})} initialNumToRender={4} maxToRenderPerBatch={2} windowSize={2} style={{flex:1}}
+          renderItem={({item})=><Thumbnail c={c} source={source} index={item} page={pages[item]} go={p=>{setPanel(null);go(p);}}/>}/>}
+      </View>}
     </View>
     {viewport>0&&<HorizontalBar c={c} viewport={viewport} contentWidth={contentWidth} offset={horizontalOffset} scrollTo={scrollToX}/>}
   </View>;
