@@ -103,11 +103,20 @@ function imageHeavy(data:Buffer,width:number,height:number) {
   }
   return transitions>samples*0.04;
 }
-export function renderPage(root:string,path:string,revision:string,index:number,targetWidth:number,rotation=0) {
+export async function renderPage(root:string,path:string,revision:string,index:number,targetWidth:number,rotation=0) {
+  // Serving an existing raster never touches PDFium. Avoid waiting for in-flight
+  // renders or search batches, but always revalidate the file before returning.
+  const keyFor = (resolvedPath:string) => JSON.stringify([resolvedPath, revision, index, targetWidth, rotation]);
+  if (pending > 0 && rasterCache.size > 0) {
+    const file = await resolvePdf(root,path);
+    if (file.revision !== revision) throw new Error("PDF changed; reload it.");
+    const cached = getCached(keyFor(file.path));
+    if (cached) return cached;
+  }
   return execute(async () => {
     const file = await resolvePdf(root,path);
     if(file.revision!==revision) throw new Error("PDF changed; reload it.");
-    const cacheKey = JSON.stringify([file.path, file.revision, index, targetWidth, rotation]);
+    const cacheKey = keyFor(file.path);
     const cached = getCached(cacheKey);
     if (cached) return cached;
     const doc = await load(root,path,revision,file);

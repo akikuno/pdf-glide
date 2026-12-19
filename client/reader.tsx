@@ -12,6 +12,7 @@ const LABEL_HEIGHT=24, PAGE_GAP=10;
 const EMPTY_HITS:Hit[]=[];
 type ReadingPosition={page:number;selected:number;fraction:number;zoom:number;fit:"width"|"page";rotation:number;x:number};
 const positions=new Map<string,ReadingPosition>();
+let openSequence = 0;
 function readPosition(value:unknown):ReadingPosition {
   const p=value as Partial<ReadingPosition>|null;
   const number=(n:unknown,min:number,max:number,fallback:number)=>typeof n==="number"&&Number.isFinite(n)?Math.min(max,Math.max(min,n)):fallback;
@@ -37,7 +38,7 @@ function Message({text,c,retry}:{text:string;c:Colors;retry?:()=>void}){
   </View>;
 }
 export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
-  const [refresh,setRefresh]=useState(0);
+  const [refresh,setRefresh]=useState(()=>++openSequence);
   const id=workspaceId+"\0"+file.path;
   const last=useRef(positions.get(id)??readPosition(tab?.state));
   const tabRef=useRef(tab);tabRef.current=tab;
@@ -51,12 +52,12 @@ export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
   useEffect(()=>()=>{clearTimeout(persistTimer.current);},[]);
   const open=useRpc(openRpc);
   const c=theme.colors;
-  const res=useQuery({queryKey:["pdf-reader.open",workspaceId,file.path,refresh],queryFn:()=>open({workspaceId,path:file.path}),retry:false,staleTime:Infinity,gcTime:30000,placeholderData:keepPreviousData});
-  useEffect(()=>file.watch(event=>{if(event.type==="changed"||event.type==="deleted")setRefresh(v=>v+1);}),[file]);
+  const res=useQuery({queryKey:["pdf-reader.open",workspaceId,file.path,refresh],queryFn:()=>open({workspaceId,path:file.path}),retry:false,staleTime:Infinity,gcTime:0,placeholderData:(prev,q)=>q?.queryKey[1]===workspaceId&&q?.queryKey[2]===file.path?prev:undefined});
+  useEffect(()=>file.watch(event=>{if(event.type==="changed"||event.type==="deleted")setRefresh(++openSequence);}),[file]);
   return <View style={{flex:1,minHeight:0,backgroundColor:c.surface0}}>
     {res.isPending?<View style={{flex:1,alignItems:"center",justifyContent:"center",gap:8}}><ActivityIndicator color={c.accent}/><Text style={{color:c.foregroundMuted}}>Opening PDF…</Text></View>:
-     res.error?<Message c={c} text={formatError(res.error)} retry={()=>setRefresh(v=>v+1)}/>:
-     res.data?<ReadyReader key={workspaceId+"\0"+file.path+"\0"+res.data.revision} c={c} source={{workspaceId,path:file.path,revision:res.data.revision}} pages={res.data.pages} initial={last.current} remember={remember} reload={()=>setRefresh(v=>v+1)}/>:null}
+     res.error?<Message c={c} text={formatError(res.error)} retry={()=>setRefresh(++openSequence)}/>:
+     res.data?<ReadyReader key={workspaceId+"\0"+file.path+"\0"+res.data.revision} c={c} source={{workspaceId,path:file.path,revision:res.data.revision}} pages={res.data.pages} initial={last.current} remember={remember} reload={()=>setRefresh(++openSequence)}/>:null}
   </View>;
 }
 
@@ -237,9 +238,20 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   const positionRef=useRef({zoom,fit,rotation,x:horizontalOffset});
   positionRef.current={zoom,fit,rotation,x:horizontalOffset};
   useEffect(()=>{if(restored.current)remember({page:top,selected:current,fraction:fraction.current,...positionRef.current});},[top,current,zoom,fit,rotation,horizontalOffset,remember]);
+  // Admit new requests only after a fling settles. Cached images remain visible.
+  const [flinging,setFlinging]=useState(false);
+  const motion=useRef({at:0,y:0,timer:undefined as ReturnType<typeof setTimeout>|undefined});
+  useEffect(()=>()=>clearTimeout(motion.current.timer),[]);
   const scroll=useCallback((e:NativeSyntheticEvent<NativeScrollEvent>)=>{
     const y=e.nativeEvent.contentOffset.y;
-    let low=indexAt(y);
+    const now=Date.now(),m=motion.current;
+    if((now-m.at<150&&Math.abs(y-m.y)>Math.max(120,readingHeight*.35))||m.timer!==undefined){
+      setFlinging(true);
+      clearTimeout(m.timer);
+      m.timer=setTimeout(()=>{m.timer=undefined;setFlinging(false);},110);
+    }
+    m.at=now;m.y=y;
+    let low=indexAt(y+1);
     setTop(low);
     const actual=low;
     fraction.current=Math.max(0,Math.min(1,(y-layout.rows[low].offset)/layout.rows[low].length));
@@ -247,7 +259,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
     if(e.nativeEvent.contentOffset.y+e.nativeEvent.layoutMeasurement.height>=e.nativeEvent.contentSize.height-8)low=pages.length-1;
     setCurrent(low);
     if(restored.current)remember({page:actual,selected:low,fraction:fraction.current,...positionRef.current});
-  },[indexAt,pages.length,layout,remember]);
+  },[indexAt,pages.length,layout,remember,readingHeight]);
   const searchRef=useRef(search);
   searchRef.current=search;
   useEffect(()=>{
@@ -270,36 +282,47 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
     })();
     return()=>{if(token.current===run)token.current++;};
   },[request,source.workspaceId,source.path,source.revision]);
+  const goToMatch=useCallback((hit:Hit)=>{
+    const row=layout.rows[hit.page];
+    const box=hit.boxes[0]&&rotateBox(hit.boxes[0],rotation);
+    go(hit.page,Math.max(0,(box?.y??0)-0.12));
+    if(!box||!row||!overflow)return;
+    const left=(contentWidth-row.width)/2+box.x*row.width;
+    const width=box.width*row.width;
+    if(left<horizontalOffset||left+width>horizontalOffset+viewport){
+      scrollToX(width>viewport?left-8:left+(width-viewport)/2);
+    }
+  },[layout,rotation,go,overflow,contentWidth,horizontalOffset,viewport,scrollToX]);
   const firstHit=hits[0];
   const jumped=useRef(0);
-  useEffect(()=>{if(request&&firstHit&&viewport>0&&jumped.current!==request.id){jumped.current=request.id;go(firstHit.page,Math.max(0,(firstHit.boxes[0]?rotateBox(firstHit.boxes[0],rotation).y:0)-0.12));}},[request,firstHit,viewport,go,rotation]);
+  useEffect(()=>{if(request&&firstHit&&viewport>0&&jumped.current!==request.id){jumped.current=request.id;goToMatch(firstHit);}},[request,firstHit,viewport,goToMatch]);
   const start=()=>{const query=draft.trim();if(query){token.current++;setRequest({query,id:++sequence.current});}};
   const cancel=()=>{token.current++;setRequest(null);setSearching(false);setHits([]);setActive(0);setTotal(0);setScanned(0);setSearchError("");setTruncated(false);};
   const move=(d:number)=>{
     if(!hits.length)return;
     const index=(active+d+hits.length)%hits.length;
-    setActive(index);const hit=hits[index];go(hit.page,Math.max(0,(hit.boxes[0]?rotateBox(hit.boxes[0],rotation).y:0)-0.12));
+    setActive(index);goToMatch(hits[index]);
   };
   const input={height:40,borderColor:c.border,borderRadius:7,borderWidth:1,color:c.foreground,backgroundColor:c.surface1,paddingHorizontal:10,fontSize:14};
   return <View style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>setViewport(Math.floor(e.nativeEvent.layout.width))}>
     <View style={{padding:8,gap:6,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
-      <View style={{flexDirection:viewport>0&&viewport<460?"column":"row",alignItems:viewport>0&&viewport<460?"stretch":"center",gap:6}}>
+      <View style={{flexDirection:viewport>0&&viewport<550?"column":"row",alignItems:viewport>0&&viewport<550?"stretch":"center",gap:6}}>
         <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
           <Text style={{color:c.foreground,fontSize:14,fontWeight:"600",marginRight:2}}>{current+1} / {pages.length}</Text>
           <TextInput accessibilityLabel="Go to page" placeholder="Page" placeholderTextColor={c.foregroundMuted} keyboardType="number-pad" value={jump} onChangeText={setJump}
             onSubmitEditing={()=>{const n=Number(jump);if(Number.isInteger(n)&&n>=1&&n<=pages.length){go(n-1);setJump("");}}} style={[input,{width:65}]}/>
           <Button c={c} label="Go" accessibilityLabel="Jump to page" disabled={!/^\d+$/.test(jump)||Number(jump)<1||Number(jump)>pages.length} onPress={()=>{go(Number(jump)-1);setJump("");}}/>
-          {viewport>0&&viewport<460&&<View style={{flex:1}}/>}
-          {viewport>0&&viewport<460&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
+          {viewport>0&&viewport<550&&<View style={{flex:1}}/>}
+          {viewport>0&&viewport<550&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
         </View>
         <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
           <Button c={c} label="−" accessibilityLabel="Zoom out" disabled={zoom<=1} onPress={()=>setZoom(v=>Math.max(1,v-0.5))}/>
           <Button c={c} label={zoom===1?(fit==="width"?"Fit width":"Fit page"):Math.round(zoom*100)+"%"} accessibilityLabel="Fit page to width" onPress={()=>{setFit("width");setZoom(1);}}/>
           <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=2.5} onPress={()=>setZoom(v=>Math.min(2.5,v+0.5))}/>
-          {viewport>0&&viewport<460&&<View style={{flex:1}}/>}
+          {viewport>0&&viewport<550&&<View style={{flex:1}}/>}
           <Button c={c} label="Find" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else setShowSearch(true);}}/>
           <Button c={c} label="⋯" accessibilityLabel="More PDF tools" primary={more||!!panel} onPress={()=>{setMore(v=>!v);if(more)setPanel(null);}}/>
-          {viewport>=460&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
+          {viewport>=550&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
         </View>
       </View>
       {more&&<View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>
@@ -333,7 +356,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
             nestedScrollEnabled keyboardShouldPersistTaps="handled" onScroll={scroll} getItemLayout={(_,index)=>({index,offset:layout.rows[index].offset,length:layout.rows[index].length})}
             renderItem={({item})=><Page index={item} source={source} width={layout.rows[item].width} height={layout.rows[item].height} rotation={rotation} viewport={contentWidth} c={c}
               boxes={byPage.get(item)??EMPTY_HITS} active={hits[active]?.page===item?hits[active]:undefined}
-              enabled={!panel&&(item===current||(item>=top&&item<=bottom)||(prefetch!==null&&item>=prefetch.first&&item<=prefetch.last&&item>=top-1&&item<=bottom+1))}/>}/>
+              enabled={!panel&&!flinging&&(item===current||(item>=top&&item<=bottom)||(prefetch!==null&&item>=prefetch.first&&item<=prefetch.last&&item>=top-1&&item<=bottom+1))}/>}/>
         </View>
       </ScrollView>}
       {panel&&<View style={{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:c.surface0}}>

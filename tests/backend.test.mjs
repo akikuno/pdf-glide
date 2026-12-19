@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp,writeFile,rm,symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { PNG } from "pngjs";
 import { build } from "esbuild";
 // Exercise the same bundled worker arrangement the Paseo host uses.
 const buildDir=await mkdtemp(join(tmpdir(),"pdf-reader-build-"));
@@ -56,6 +58,57 @@ test("fast page geometry respects crop and rotation",async()=>{
   assert.deepEqual(doc.pages,[{width:700,height:600}]);
   const page=await renderPage(root,"rotated.pdf",doc.revision,0,700);
   assert.deepEqual([page.width,page.height],[700,600]);
+});
+test("search highlights follow the rendered pixels through intrinsic crop and rotation",async()=>{
+  const transformations=["","/Rotate 90","/Rotate 180","/Rotate 270","/CropBox [30 100 580 770]","/CropBox [30 100 580 770] /Rotate 90"];
+  for(const [i,transform] of transformations.entries()){
+    const path="geometry-"+i+".pdf";
+    await writeFile(join(root,path),fixture(["Rotated"],transform));
+    const doc=await openDocument(root,path);
+    const result=await renderPage(root,path,doc.revision,0,800);
+    const {width,height,data}=PNG.sync.read(Buffer.from(result.data,"base64"));
+    let left=width,top=height,right=0,bottom=0;
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      if(data[(y*width+x)*4]<200){left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y);}
+    }
+    const {hits}=await searchDocument(root,path,doc.revision,0,"Rotated");
+    const box=hits[0].boxes[0];
+    const actual=[left/width,top/height,(right-left+1)/width,(bottom-top+1)/height];
+    [box.x,box.y,box.width,box.height].forEach((v,j)=>assert.ok(Math.abs(v-actual[j])<0.01,transform+" highlight coordinate "+j));
+  }
+});
+test("cached pages can return while an uncached page is rendering",async()=>{
+  const doc=await openDocument(root,"sample.pdf");
+  const cached=await renderPage(root,"sample.pdf",doc.revision,0,1200);
+  let missDone=false;
+  const miss=renderPage(root,"sample.pdf",doc.revision,1,1500).then(()=>{missDone=true;});
+  try{
+    const read=await renderPage(root,"sample.pdf",doc.revision,0,1200);
+    assert.strictEqual(read,cached);
+    assert.equal(missDone,false);
+  }finally{await miss;}
+});
+test("non-embedded Japanese CID text draws using an installed fallback font",{
+  skip:!existsSync("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")&&
+    !(process.platform==="win32"&&existsSync(join(process.env.WINDIR||"C:/Windows","Fonts","msgothic.ttc")))?
+    "Japanese font fixture needs Noto Sans CJK (Linux) or MS Gothic (Windows)":false,
+},async()=>{
+  const stream="BT /F1 20 Tf 50 700 Td <907a4f1d5b503092691c7d22> Tj ET";
+  const objects=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 7 0 R >>",
+    "<< /Type /Font /Subtype /Type0 /BaseFont /Gothic /Encoding /UniJIS-UTF16-H /DescendantFonts [5 0 R] >>",
+    "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Gothic /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> /FontDescriptor 6 0 R >>",
+    "<< /Type /FontDescriptor /FontName /Gothic /FontBBox [-200 -200 1200 1200] /Flags 4 /ItalicAngle 0 /Ascent 1000 /Descent -200 /StemV 80 >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`];
+  const path="japanese.pdf";
+  await writeFile(join(root,path),makePdf(objects));
+  const doc=await openDocument(root,path);
+  assert.match((await pageText(root,path,doc.revision,0)).text,/遺伝子/);
+  const image=await renderPage(root,path,doc.revision,0,800);
+  assert.equal(image.mimeType,"image/png");
+  const {data}=PNG.sync.read(Buffer.from(image.data,"base64"));
+  let ink=0;for(let i=0;i<data.length;i+=4)if(data[i]<180)ink++;
+  assert.ok(ink>100,"Japanese text was not rendered");
 });
 test("image-heavy pages use JPEG and cached pages survive document switches",async()=>{
   const size=200;

@@ -55,6 +55,7 @@ export interface WasmApi {
 export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): void {
   interface Module {
     HEAPU8: Uint8Array;
+    FS: { mkdirTree(path: string): void; writeFile(path: string, bytes: Uint8Array): void };
     wasmExports: { malloc(size: number): number; free(ptr: number): void };
     [name: `_${string}`]: (...args: number[]) => number;
   }
@@ -118,8 +119,59 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
     }
   }
 
+  // PDFium's WASM filesystem cannot see the daemon's OS fonts. Mount a single
+  // installed Japanese font when PDF font dictionaries indicate that it may be
+  // needed. Never fetch fonts over the network or use paths supplied by a PDF.
+  let japaneseFontChecked = false;
+  let japaneseFontAvailable = false;
+  function prepareJapaneseFont(module: Module, bytes: Uint8Array): boolean {
+    if (japaneseFontAvailable) return true;
+    const source = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const japanese = ["Japan1", "UniJIS", "HeiseiMin", "HeiseiKakuGo", "90ms-RKSJ", "83pv-RKSJ"].some(marker => source.includes(marker));
+    if (!japanese || japaneseFontChecked || documents.size) return false;
+    japaneseFontChecked = true;
+    const fs = require("node:fs") as typeof import("node:fs");
+    const win = process.env.WINDIR || process.env.SystemRoot || "C:\\Windows";
+    const candidates = process.platform === "win32" ? [
+      win + "/Fonts/msgothic.ttc", win + "/Fonts/YuGothR.ttc", win + "/Fonts/meiryo.ttc",
+    ] : process.platform === "darwin" ? [
+      "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+      "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
+      "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+      "/Library/Fonts/NotoSansCJK-Regular.ttc",
+    ] : [
+      "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+      "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+      "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+      "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf",
+      "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
+    ];
+    for (const path of candidates) {
+      try {
+        const stat = fs.statSync(path);
+        if (!stat.isFile() || stat.size <= 0 || stat.size > 40 * 1024 * 1024) continue;
+        const font = fs.readFileSync(path);
+        if (font.length > 40 * 1024 * 1024) continue;
+        module.FS.mkdirTree("/usr/share/fonts");
+        module.FS.writeFile("/usr/share/fonts/Japanese-" + (path.endsWith(".ttf") ? "fallback.ttf" : "fallback.ttc"), font);
+        // There are no live documents at this point, so PDFium can refresh its
+        // font list without invalidating any document or page handles.
+        module._FPDF_DestroyLibrary();
+        module._FPDF_InitLibrary();
+        japaneseFontAvailable = true;
+        return true;
+      } catch {
+        // Missing OS fonts are normal for a minimal server. The PDF may
+        // still embed all its glyphs; leave its rendering available.
+      }
+    }
+    return false;
+  }
+
   function open(module: Module, key: string, bytes: Uint8Array, password: string | undefined) {
+    prepareJapaneseFont(module, bytes);
     const data = module.wasmExports.malloc(bytes.length);
+    if (!data) throw new Error("Not enough memory to open PDF");
     module.HEAPU8.set(bytes, data);
     const secret = password ? new TextEncoder().encode(`${password}\0`) : null;
     const secretPtr = secret ? module.wasmExports.malloc(secret.length) : 0;
@@ -186,11 +238,17 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
   function boxes(module: Module, key: string, index: number, ranges: [number, number][]) {
     const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
     return withPage(module, key, index, (page) => {
-      const width = module._FPDF_GetPageWidth(page);
-      const height = module._FPDF_GetPageHeight(page);
-      if (!(width > 0 && height > 0)) return { boxes: ranges.map(() => []) };
       return withTextPage(module, page, (textPage) => {
         const rect = module.wasmExports.malloc(32);
+        if (!rect) throw new Error("Not enough memory to map search highlights");
+        // Use PDFium's rendering transform to handle nonzero CropBox origins and
+        // native page rotations. Extra viewer rotations are applied on the client.
+        const extent = 100000;
+        function device(x: number, y: number) {
+          if (!module._FPDF_PageToDevice(page, 0, 0, extent, extent, 0, x, y, rect, rect+4)) return null;
+          const point = new Int32Array(module.HEAPU8.buffer, rect, 2);
+          return { x: clamp01(point[0] / extent), y: clamp01(point[1] / extent) };
+        }
         try {
           return {
             boxes: ranges.map(([start, count]) => {
@@ -199,11 +257,11 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
               for (let i = 0; i < rects; i++) {
                 if (!module._FPDFText_GetRect(textPage, i, rect, rect + 8, rect + 16, rect + 24)) continue;
                 const [left, top, right, bottom] = new Float64Array(module.HEAPU8.buffer, rect, 4);
+                const a = device(left, top), b = device(right, bottom);
+                if (!a || !b || a.x === b.x || a.y === b.y) continue;
                 found.push({
-                  x: clamp01(left! / width),
-                  y: clamp01(1 - top! / height),
-                  width: clamp01((right! - left!) / width),
-                  height: clamp01((top! - bottom!) / height),
+                  x: Math.min(a.x,b.x), y: Math.min(a.y,b.y),
+                  width: Math.abs(a.x-b.x), height: Math.abs(a.y-b.y),
                 });
               }
               return found;
