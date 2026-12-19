@@ -1,6 +1,6 @@
 {
   "id": "paseo-pdf-reader",
-  "name": "PDF Reader",
+  "name": "PDF Glide",
   "description": "Fast PDF reading with continuous vertical scrolling, a shared horizontal scrollbar, full-document search, on-demand contents, thumbnails and page text.",
   "requirements": {
     "paseo": ">=0.13.0"

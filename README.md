@@ -1,4 +1,4 @@
-# Paseo PDF Reader
+# PDF Glide for Paseo
 
 A PDF-only file panel for [Paseo](https://github.com/getpaseo/paseo), with full-document text search, highlighted matches, continuous vertical scrolling, and a responsive React Native interface.
 
@@ -17,7 +17,7 @@ Enable plugins in Paseo Settings → Plugins, then run on the daemon host:
 paseo plugin install https://github.com/akikuno/paseo-pdf-reader.git
 ```
 
-Or paste `https://github.com/akikuno/paseo-pdf-reader.git` into **Plugin source** in Settings → Plugins and select **Install plugin**. Paseo runs the manifest's pinned dependency installation automatically. Open a PDF in Files → Open with → PDF Reader.
+Or paste `https://github.com/akikuno/paseo-pdf-reader.git` into **Plugin source** in Settings → Plugins and select **Install plugin**. Paseo runs the manifest's pinned dependency installation automatically. Open a PDF in Files → Open with → PDF Glide.
 
 For an existing installation, update it with:
 
@@ -67,7 +67,7 @@ PaseoのSettings → PluginsでEnable pluginsが有効になっている必要�
 インストール後もプラグインソースのフォルダーを消さないでください。更新後は再インストールまたはPaseoのプラグインのReloadを行います。
 PowerShellでpaseoコマンドが使えない場合は、npmで導入済みCLIを使うか、npm依存関係をインストールしたうえでPaseoのSettings → PluginsのPlugin sourceに展開フォルダーの絶対パスを入力し、Install pluginを押します。
 
-3. FilesからPDFを開きます。複数のプラグインがPDFを扱う場合は、Open with → PDF Readerを選択してください。既定のビューアにする場合はSettingsのFilesでPDF Readerを選択します。
+3. FilesからPDFを開きます。複数のプラグインがPDFを扱う場合は、Open with → PDF Glideを選択してください。既定のビューアにする場合はSettingsのFilesでPDF Glideを選択します。
 
 ## スマホ
 
@@ -104,7 +104,7 @@ Paseoの設定やユーザーワークスペースのファイルを書き換え
 - 文字検索はPDF内のテキスト層が対象です。OCRを実装していないため、画像だけのスキャンPDFは検索できません。暗号化・パスワード保護PDFには非対応です。
 - 1回の検索で全ページを走査します。非常に多い一致は全件数を集計しますが、先頭3000件まで表示・移動・ハイライトできます。
 - PDFの内部文字順や文字マッピングによって検索できない箇所、分割された語句があります。回転や特殊なページでハイライト位置がずれる可能性もあります。
-- 本版は0.3.0です。目次はPDF内にしおりがある場合のみ表示します。ページ画像上の直接文字選択やリンク操作、OCR、注釈編集はありません。Textパネルから現在のページのテキストをコピーできます。閲覧位置は現在のクライアント内とPaseoのタブ状態に保存し、PDF本体は変更しません。画像の多いページは転送量を削減するためJPEGを選択する場合があり、一部の細部に圧縮による画質低下が生じる可能性があります。Windows、iPhone、Androidの実機上の最終確認は利用者環境で行ってください。ズームはボタン操作で、ピンチジェスチャーには対応していません。
+- 本版は0.3.1です。目次はPDF内にしおりがある場合のみ表示します。ページ画像上の直接文字選択やリンク操作、OCR、注釈編集はありません。Textパネルから現在のページのテキストをコピーできます。閲覧位置は現在のクライアント内とPaseoのタブ状態に保存し、PDF本体は変更しません。画像の多いページは転送量を削減するためJPEGを選択する場合があり、一部の細部に圧縮による画質低下が生じる可能性があります。Windows、iPhone、Androidの実機上の最終確認は利用者環境で行ってください。ズームはボタン操作で、ピンチジェスチャーには対応していません。
 - プラグイン本体と依存関係の初回取得にはインターネット接続が必要です。
 
 ## ライセンス
