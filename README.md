@@ -14,10 +14,10 @@ A PDF-only file panel for [Paseo](https://github.com/getpaseo/paseo), with full-
 Enable plugins in Paseo Settings → Plugins, then run on the daemon host:
 
 ```sh
-paseo plugin install https://github.com/akikuno/paseo-pdf-reader.git
+paseo plugin install https://github.com/akikuno/pdf-glide.git
 ```
 
-Or paste `https://github.com/akikuno/paseo-pdf-reader.git` into **Plugin source** in Settings → Plugins and select **Install plugin**. Paseo runs the manifest's pinned dependency installation automatically. Open a PDF in Files → Open with → PDF Glide.
+Or paste `https://github.com/akikuno/pdf-glide.git` into **Plugin source** in Settings → Plugins and select **Install plugin**. Paseo runs the manifest's pinned dependency installation automatically. Open a PDF in Files → Open with → PDF Glide.
 
 For an existing installation, update it with:
 
@@ -32,6 +32,8 @@ Requires Paseo 0.13.0 or later and Node.js 22+ with npm on the daemon. The initi
 | Desktop | Mobile-width browser |
 | --- | --- |
 | ![Desktop search](docs/desktop-preview.png) | ![Mobile search](docs/mobile-preview.png) |
+
+[Open desktop screenshot](https://raw.githubusercontent.com/akikuno/pdf-glide/main/docs/desktop-preview.png) · [Open mobile screenshot](https://raw.githubusercontent.com/akikuno/pdf-glide/main/docs/mobile-preview.png)
 
 ## 日本語
 
@@ -55,11 +57,11 @@ PaseoのSettings → PluginsのPlugin sourceに上記のGitHub URLを入力し�
 Paseo 0.13.0以降、Node.js 22以上、npmが必要です。
 実際にはPaseo本体・daemon・モバイルクライアントを最新版にそろえることを推奨します。
 
-1. ZIPを展開して、paseo-pdf-readerフォルダーを任意の固定場所に置きます。
+1. ZIPを展開して、pdf-glideフォルダーを任意の固定場所に置きます。
 2. PowerShellでそのフォルダーに移動し、次のコマンドを実行します。
 
 ```powershell
-cd "C:\Users\<ユーザー名>\Documents\paseo-pdf-reader"
+cd "C:\Users\<ユーザー名>\Documents\pdf-glide"
 npm ci --omit=dev --ignore-scripts
 paseo plugin install (Get-Location).Path
 paseo plugin ls
