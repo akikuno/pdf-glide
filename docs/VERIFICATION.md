@@ -220,3 +220,32 @@ implementation are unchanged.
 Three-trial warm-cache normal-reading medians. All met the existing regression
 threshold; variability and a slower macOS result mean no speedup or identical
 latency is claimed. This documentation is the only change after the test run.
+
+
+## 0.6.2 — Consistent mobile full-screen controls (2026-12-20 JST)
+
+A user confirmed on an Android screenshot that v0.6.1 exposed the Exit
+button below the system status bar, but noted that Exit moved to the left
+while the entry button was on the right. Both compact-mode controls now
+occupy the same fixed-width slot at the right end of the toolbar, below
+the top toolbar row. The desktop layout and safe-area treatment are unchanged.
+
+[GitHub Actions run 50552310871](https://github.com/akikuno/pdf-glide/actions/runs/50552310871)
+verified `d5bccf2bf5dbd631540a50304aed9954facd1a3d`. All six jobs passed, including 15 browser scenarios.
+New assertions at viewport widths of 320 and 390 CSS pixels check the
+right-aligned 52-pixel control relative to the More button and pane boundary,
+and its position before, during and after full screen. The existing overlay,
+rotation, state restoration and no-reopen/no-research checks also passed.
+PDFium rendering, quality, transfer and cache policies are unchanged.
+
+| Runner | v0.6.1 (ms) | v0.6.2 (ms) | Change |
+| --- | ---: | ---: | ---: |
+| Windows / Chromium | 275 | 283 | +3.2% |
+| Ubuntu / Chromium | 249 | 244 | −1.8% |
+| macOS / WebKit | 888 | 998 | +12.4% |
+
+Warm-cache normal-reading medians of three trials per version. All met the
+existing regression threshold; the limited samples, especially on WebKit,
+do not establish equal performance. Actual Android/iOS native device
+verification of this layout revision remains outstanding. This documentation
+is the only change after the test run.
