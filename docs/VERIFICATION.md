@@ -193,3 +193,30 @@ These are warm-cache browser-harness medians, not native-device measurements.
 All three met the existing regression threshold. Two runs give variable
 measurements, so a general speedup is not claimed. The only subsequent
 change before promoting `main` is this documentation update.
+
+
+## 0.6.1 — Mobile full-screen exit hotfix (2026-12-20 JST)
+
+A real Android user reported that the system status bar covered the top toolbar,
+including the exit button. The modal now reserves Android top/bottom clearance;
+the compact layout places a labeled Exit button on its second toolbar row.
+Android and iOS native hardware still require confirmation after the fix.
+
+[GitHub Actions run 50551317759](https://github.com/akikuno/pdf-glide/actions/runs/50551317759)
+verified fb3908c6c8531182c8ef541918d57a070c21d505. All six jobs passed, including 15 full-screen scenarios.
+The mobile browser tests simulated an Android status bar intercepting touches
+in the top 48 CSS pixels and confirmed that page controls and the Exit button
+were below it, and that tapping Exit restored zoom, match and page state.
+No PDF re-open or repeated search occurred. This is a browser simulation,
+not actual device validation. The PDFium backend, raster quality and cache
+implementation are unchanged.
+
+| Runner | v0.6.0 (ms) | v0.6.1 (ms) | Change |
+| --- | ---: | ---: | ---: |
+| Windows / Chromium | 254 | 258 | +1.6% |
+| Ubuntu / Chromium | 247 | 244 | −1.0% |
+| macOS / WebKit | 955 | 1,090 | +14.1% |
+
+Three-trial warm-cache normal-reading medians. All met the existing regression
+threshold; variability and a slower macOS result mean no speedup or identical
+latency is claimed. This documentation is the only change after the test run.
