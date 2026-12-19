@@ -344,6 +344,16 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   };
   const compact=viewport<640;
   const input={height:40,borderColor:c.border,borderRadius:7,borderWidth:1,color:c.foreground,backgroundColor:c.surface1,paddingHorizontal:10,fontSize:14};
+  const zoomControls=<>
+    <Button c={c} label="−" accessibilityLabel="Zoom out" disabled={zoom<=1} onPress={()=>setZoom(v=>Math.max(1,v-0.5))}/>
+    <Button c={c} label={zoom===1?(fit==="width"?"Fit width":"Fit page"):Math.round(zoom*100)+"%"} accessibilityLabel="Fit page to width" onPress={()=>{setFit("width");setZoom(1);}}/>
+    <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=2.5} onPress={()=>setZoom(v=>Math.min(2.5,v+0.5))}/>
+  </>;
+  const documentControls=<>
+    <Button c={c} label="Find" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else setShowSearch(true);}}/>
+    <Button c={c} label="⋯" accessibilityLabel="More PDF tools" primary={more||!!panel} onPress={()=>{setMore(v=>!v);if(more)setPanel(null);}}/>
+  </>;
+  const fullscreenButton=<Button c={c} label={fullscreen?"Exit":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>;
   const body=<View style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
     <View style={{padding:8,gap:6,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
       <View style={{flexDirection:compact?"column":"row",alignItems:compact?"stretch":"center",gap:6}}>
@@ -353,18 +363,21 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
             onSubmitEditing={()=>{const n=Number(jump);if(Number.isInteger(n)&&n>=1&&n<=pages.length){go(n-1);setJump("");}}} style={[input,{width:65}]}/>
           <Button c={c} label="Go" accessibilityLabel="Jump to page" disabled={!/^\d+$/.test(jump)||Number(jump)<1||Number(jump)>pages.length} onPress={()=>{go(Number(jump)-1);setJump("");}}/>
           {compact&&<View style={{flex:1}}/>}
-          {(!fullscreen||!compact)&&<Button c={c} label={fullscreen?"Exit":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>}
+          {!compact&&fullscreenButton}
           {compact&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
         </View>
-        <View style={{flexDirection:"row",alignItems:"center",gap:6,flexWrap:compact&&fullscreen?"wrap":"nowrap"}}>
-          {compact&&fullscreen&&<Button c={c} label="Exit" accessibilityLabel="Exit full screen" primary onPress={()=>changeSurface(false)}/>}
-          <Button c={c} label="−" accessibilityLabel="Zoom out" disabled={zoom<=1} onPress={()=>setZoom(v=>Math.max(1,v-0.5))}/>
-          <Button c={c} label={zoom===1?(fit==="width"?"Fit width":"Fit page"):Math.round(zoom*100)+"%"} accessibilityLabel="Fit page to width" onPress={()=>{setFit("width");setZoom(1);}}/>
-          <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=2.5} onPress={()=>setZoom(v=>Math.min(2.5,v+0.5))}/>
-          {compact&&<View style={{flex:1}}/>}
-          <Button c={c} label="Find" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else setShowSearch(true);}}/>
-          <Button c={c} label="⋯" accessibilityLabel="More PDF tools" primary={more||!!panel} onPress={()=>{setMore(v=>!v);if(more)setPanel(null);}}/>
-          {!compact&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
+        <View style={{flexDirection:"row",alignItems:"center",gap:6,flexWrap:compact?"wrap":"nowrap"}}>
+          {compact?<>
+            <View style={{flexDirection:"row",alignItems:"center",gap:6}}>{zoomControls}</View>
+            <View style={{flexDirection:"row",alignItems:"center",gap:6,marginLeft:"auto"}}>
+              {documentControls}
+              <View style={{width:52}}>{fullscreenButton}</View>
+            </View>
+          </>:<>
+            {zoomControls}
+            {documentControls}
+            <Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>
+          </>}
         </View>
       </View>
       {more&&<View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>
@@ -416,7 +429,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   // On modern Android, edge-to-edge can place the modal behind system bars
   // even when statusBarTranslucent is false. Android's legacy SafeAreaView
   // does not reliably supply insets; reserve a conservative top clearance.
-  // Keep the compact Exit action in the second row as an independent safeguard.
+  // Keep the compact full-screen toggle at the right of the second row as an independent safeguard.
   const android=Platform.OS==="android";
   const modalStyle={flex:1,minHeight:0,backgroundColor:c.surface0};
   return <Modal visible animationType="none" presentationStyle="fullScreen" statusBarTranslucent={false} navigationBarTranslucent={false} onRequestClose={()=>changeSurface(false)} supportedOrientations={["portrait","portrait-upside-down","landscape-left","landscape-right"]}>

@@ -14,7 +14,7 @@ const dir=await mkdtemp(join(tmpdir(),"pdf-glide-web-"));
 const baselinePath=resolve("client/.reader-baseline.tsx");
 let browser,server,shutdownReader;
 try {
-  const baseline=execFileSync("git",["show","3f0e4abbebc1cc71e18a050fc09789f1d64c037d:client/reader.tsx"],{encoding:"utf8"});
+  const baseline=execFileSync("git",["show","fadfbda050774eec58e1f8e742add1c39b341173:client/reader.tsx"],{encoding:"utf8"});
   await writeFile(baselinePath,baseline);
   await build({entryPoints:["server/documents.ts"],outdir:dir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"}});
   const api=await import(pathToFileURL(join(dir,"documents.cjs")).href);
@@ -64,6 +64,17 @@ try {
     await pageLabel(page,n).waitFor({state:"visible",timeout:15000});
     await page.getByText(n+" / 12",{exact:true}).waitFor({state:"visible",timeout:15000});
   };
+  const checkCompactToggle=async(page,name,container)=>{
+    const mode=await button(page,name).boundingBox();
+    const more=await button(page,"More PDF tools").boundingBox();
+    const pane=await container.boundingBox();
+    assert.ok(mode&&more&&pane,"missing compact toolbar control");
+    const right=pane.x+pane.width-(mode.x+mode.width);
+    assert.ok(right>=0&&right<=14,"toggle not right-aligned: "+right);
+    assert.ok(mode.x>=more.x+more.width+3&&Math.abs(mode.y-more.y)<3,"toggle not after More on the same row");
+    assert.ok(Math.abs(mode.width-52)<=1,"toggle did not retain fixed width");
+    return right;
+  };
   for(const viewport of [{width:1200,height:850},{width:320,height:640},{width:390,height:844},{width:820,height:1180},{width:844,height:390}]){
     const compact=viewport.width<900;
     const ctx=await browser.newContext({viewport,deviceScaleFactor:compact?2:1,hasTouch:compact,isMobile:compact});
@@ -72,6 +83,7 @@ try {
     const simulatedAndroid=compact;
     await page.goto(url+(simulatedAndroid?"?android=1":""));
     await checkPage(page,1);
+    if(viewport.width<640)await checkCompactToggle(page,"Enter full screen",page.locator("#host-panel"));
     await button(page,"Search entire PDF").click();
     await page.getByLabel("Search PDF text",{exact:true}).fill("Target");
     await button(page,"Search").click();
@@ -84,6 +96,7 @@ try {
     await page.getByText("150%",{exact:true}).waitFor({state:"visible"});
     await page.waitForTimeout(300);
     const openBefore=stats.open,searchBefore=stats.search;
+    const compactBefore=viewport.width<640?await checkCompactToggle(page,"Enter full screen",page.locator("#host-panel")):null;
     let t=performance.now();
     await button(page,"Enter full screen").click();
     await button(page,"Exit full screen").waitFor({state:"visible"});
@@ -107,6 +120,10 @@ try {
     await page.getByText("150%",{exact:true}).waitFor({state:"visible"});
     assert.equal(await page.getByLabel("Search PDF text",{exact:true}).inputValue(),"Target");
     const dialog=page.getByRole("dialog").first();
+    if(compactBefore!==null){
+      const compactAfter=await checkCompactToggle(page,"Exit full screen",dialog);
+      assert.ok(Math.abs(compactAfter-compactBefore)<=3,"right-edge offset changed between modes");
+    }
     const bounds=await dialog.boundingBox();
     assert.ok(bounds&&bounds.width>=viewport.width*.9&&bounds.height>=viewport.height*.9,"modal does not cover viewport "+JSON.stringify(bounds));
     if(viewport.width===390){
@@ -126,6 +143,10 @@ try {
     await button(page,"Enter full screen").waitFor({state:"visible"});
     await checkPage(page,8);
     const exit=performance.now()-t;
+    if(compactBefore!==null){
+      const restored=await checkCompactToggle(page,"Enter full screen",page.locator("#host-panel"));
+      assert.ok(Math.abs(restored-compactBefore)<=1,"normal toggle did not restore position");
+    }
     await page.getByText("2 / 2",{exact:true}).waitFor({state:"visible"});
     await page.getByText("150%",{exact:true}).waitFor({state:"visible"});
     assert.equal(stats.open,openBefore,"fullscreen reopens document");
