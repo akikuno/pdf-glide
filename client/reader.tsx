@@ -1,8 +1,8 @@
 import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { FlatList, ScrollView, copyText } from "@getpaseo/plugin/client/ui";
-import { keepPreviousData,useQuery } from "@tanstack/react-query";
+import { keepPreviousData,useQuery,useQueryClient } from "@tanstack/react-query";
 import { memo,useState,useEffect,useMemo,useRef,useCallback } from "react";
-import { View,Text,TextInput,Pressable,Image,ActivityIndicator,PixelRatio, type FlatList as NativeList, type ScrollView as NativeScroll, type NativeSyntheticEvent,type NativeScrollEvent } from "react-native";
+import { View,Text,TextInput,Pressable,Image,ActivityIndicator,PixelRatio,Modal,SafeAreaView, type FlatList as NativeList, type ScrollView as NativeScroll, type NativeSyntheticEvent,type NativeScrollEvent } from "react-native";
 import { openRpc,pageRpc,searchRpc,outlineRpc,textRpc,type Hit } from "../shared/rpc";
 
 type Colors = PluginFilePanelProps["theme"]["colors"];
@@ -63,9 +63,18 @@ export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
 
 const Page=memo(function Page({index,source,width,height,viewport,boxes,active,c,enabled,rotation}:{index:number;source:Source;width:number;height:number;viewport:number;boxes:Hit[];active:Hit|undefined;c:Colors;enabled:boolean;rotation:number}){
   const render=useRpc(pageRpc);
+  const cache=useQueryClient();
   const pixels=Math.max(200,Math.min(2200,Math.ceil(width*Math.min(2,PixelRatio.get())/128)*128));
   const q=useQuery({queryKey:["pdf-reader.page",source.workspaceId,source.path,source.revision,index,pixels,rotation],
-    queryFn:()=>render({...source,page:index,width:pixels,rotation}),staleTime:Infinity,gcTime:60000,retry:false,enabled,placeholderData:(prev,query)=>query?.queryKey.at(-1)===rotation?prev:undefined});
+    queryFn:()=>render({...source,page:index,width:pixels,rotation}),staleTime:Infinity,gcTime:60000,retry:false,enabled,placeholderData:(prev,query)=>{
+      if(prev&&query?.queryKey.at(-1)===rotation)return prev;
+      // Reuse a cached raster immediately when the list moves into/out of a modal.
+      // A new raster at the normal target resolution still replaces this preview.
+      const candidates=cache.getQueriesData<{data:string;width:number;height:number;mimeType:"image/png"|"image/jpeg"}>({queryKey:["pdf-reader.page",source.workspaceId,source.path,source.revision,index]});
+      let best:typeof prev;
+      for(const [key,image] of candidates)if(key.at(-1)===rotation&&image&&(!best||image.width>best.width))best=image;
+      return best;
+    }});
   const body=<View style={{width,height,backgroundColor:"#fff",position:"relative",overflow:"hidden"}}>
     {q.data?<Image accessibilityLabel={`PDF page ${index+1}`} source={{uri:`data:${q.data.mimeType??"image/png"};base64,${q.data.data}`}} style={{width,height}} resizeMode="stretch"/>:
      q.error?<Message c={{...c,foreground:"#182230"} as Colors} text={formatError(q.error)} retry={()=>void q.refetch()}/>:
@@ -146,6 +155,13 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   const saved=useRef({...initial,page:Math.min(pages.length-1,initial.page),selected:Math.min(pages.length-1,initial.selected)}).current;
   const fraction=useRef(saved.fraction);
   const restored=useRef(false);
+  // Only one reader state and one page list exist. The list is re-mounted when
+  // it changes its native parent; its document/search state stays here.
+  const [surface,setSurface]=useState(0);
+  const surfaceRef=useRef(0);
+  const fullscreen=surface%2===1;
+  const restoreTarget=useRef(saved);
+  const [readySurface,setReadySurface]=useState(-1);
   const [fit,setFit]=useState(saved.fit);
   const [rotation,setRotation]=useState(saved.rotation);
   const [more,setMore]=useState(false);
@@ -223,18 +239,20 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   useEffect(()=>{
     if(!viewport||!readingHeight)return;
     if(!restored.current){
+      const anchor=restoreTarget.current;
       const frame=setTimeout(()=>{
-        const row=layout.rows[saved.page];
-        const offset=row.offset+saved.fraction*row.length;
+        if(surfaceRef.current!==surface)return;
+        const row=layout.rows[anchor.page];
+        const offset=row.offset+Math.min(row.length-1,anchor.fraction*row.length);
         list.current?.scrollToOffset({offset,animated:false});
-        fraction.current=saved.fraction;
-        setTop(saved.page);setBottom(indexAt(offset+Math.max(0,readingHeight-12)));setCurrent(saved.selected);
-        scrollToX(saved.x);previousLayout.current=layout;restored.current=true;
+        fraction.current=anchor.fraction;
+        setTop(anchor.page);setBottom(indexAt(offset+Math.max(0,readingHeight-12)));setCurrent(anchor.selected);
+        scrollToX(anchor.x);previousLayout.current=layout;restored.current=true;setReadySurface(surface);
       },30);
       return()=>clearTimeout(frame);
     }
     if(previousLayout.current!==layout){previousLayout.current=layout;go(top,fraction.current*layout.rows[top].length/layout.rows[top].height);}
-  },[layout,viewport,readingHeight,go,top,saved,scrollToX,indexAt]);
+  },[layout,viewport,readingHeight,go,top,surface,scrollToX,indexAt]);
   const positionRef=useRef({zoom,fit,rotation,x:horizontalOffset});
   positionRef.current={zoom,fit,rotation,x:horizontalOffset};
   useEffect(()=>{if(restored.current)remember({page:top,selected:current,fraction:fraction.current,...positionRef.current});},[top,current,zoom,fit,rotation,horizontalOffset,remember]);
@@ -243,6 +261,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   const motion=useRef({at:0,y:0,timer:undefined as ReturnType<typeof setTimeout>|undefined});
   useEffect(()=>()=>clearTimeout(motion.current.timer),[]);
   const scroll=useCallback((e:NativeSyntheticEvent<NativeScrollEvent>)=>{
+    if(surfaceRef.current!==surface||!restored.current)return;
     const y=e.nativeEvent.contentOffset.y;
     const now=Date.now(),m=motion.current;
     if((now-m.at<150&&Math.abs(y-m.y)>Math.max(120,readingHeight*.35))||m.timer!==undefined){
@@ -259,7 +278,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
     if(e.nativeEvent.contentOffset.y+e.nativeEvent.layoutMeasurement.height>=e.nativeEvent.contentSize.height-8)low=pages.length-1;
     setCurrent(low);
     if(restored.current)remember({page:actual,selected:low,fraction:fraction.current,...positionRef.current});
-  },[indexAt,pages.length,layout,remember,readingHeight]);
+  },[indexAt,pages.length,layout,remember,readingHeight,surface]);
   const searchRef=useRef(search);
   searchRef.current=search;
   useEffect(()=>{
@@ -295,7 +314,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   },[layout,rotation,go,overflow,contentWidth,horizontalOffset,viewport,scrollToX]);
   const firstHit=hits[0];
   const jumped=useRef(0);
-  useEffect(()=>{if(request&&firstHit&&viewport>0&&jumped.current!==request.id){jumped.current=request.id;goToMatch(firstHit);}},[request,firstHit,viewport,goToMatch]);
+  useEffect(()=>{if(request&&firstHit&&readySurface===surface&&viewport>0&&jumped.current!==request.id){jumped.current=request.id;goToMatch(firstHit);}},[request,firstHit,viewport,goToMatch,readySurface,surface]);
   const start=()=>{const query=draft.trim();if(query){token.current++;setRequest({query,id:++sequence.current});}};
   const cancel=()=>{token.current++;setRequest(null);setSearching(false);setHits([]);setActive(0);setTotal(0);setScanned(0);setSearchError("");setTruncated(false);};
   const move=(d:number)=>{
@@ -303,26 +322,45 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
     const index=(active+d+hits.length)%hits.length;
     setActive(index);goToMatch(hits[index]);
   };
+  const changeSurface=(open:boolean)=>{
+    if(surfaceRef.current!==surface||fullscreen===open)return;
+    // Snapshot before unmounting either scroll view. Initial layout/scroll
+    // notifications from the old native surface must not replace this anchor.
+    const anchor:ReadingPosition={page:top,selected:current,fraction:fraction.current,...positionRef.current};
+    restoreTarget.current=anchor;
+    remember(anchor);
+    restored.current=false;
+    surfaceRef.current=surface+1;
+    clearTimeout(motion.current.timer);
+    motion.current={at:0,y:0,timer:undefined};
+    setFlinging(false);
+    setPrefetch(null);
+    setViewport(0);
+    setReadingHeight(0);
+    setSurface(surface+1);
+  };
+  const compact=viewport<640;
   const input={height:40,borderColor:c.border,borderRadius:7,borderWidth:1,color:c.foreground,backgroundColor:c.surface1,paddingHorizontal:10,fontSize:14};
-  return <View style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>setViewport(Math.floor(e.nativeEvent.layout.width))}>
+  const body=<View style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
     <View style={{padding:8,gap:6,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
-      <View style={{flexDirection:viewport>0&&viewport<550?"column":"row",alignItems:viewport>0&&viewport<550?"stretch":"center",gap:6}}>
+      <View style={{flexDirection:compact?"column":"row",alignItems:compact?"stretch":"center",gap:6}}>
         <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
           <Text style={{color:c.foreground,fontSize:14,fontWeight:"600",marginRight:2}}>{current+1} / {pages.length}</Text>
           <TextInput accessibilityLabel="Go to page" placeholder="Page" placeholderTextColor={c.foregroundMuted} keyboardType="number-pad" value={jump} onChangeText={setJump}
             onSubmitEditing={()=>{const n=Number(jump);if(Number.isInteger(n)&&n>=1&&n<=pages.length){go(n-1);setJump("");}}} style={[input,{width:65}]}/>
           <Button c={c} label="Go" accessibilityLabel="Jump to page" disabled={!/^\d+$/.test(jump)||Number(jump)<1||Number(jump)>pages.length} onPress={()=>{go(Number(jump)-1);setJump("");}}/>
-          {viewport>0&&viewport<550&&<View style={{flex:1}}/>}
-          {viewport>0&&viewport<550&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
+          {compact&&<View style={{flex:1}}/>}
+          <Button c={c} label={fullscreen?"↙":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} onPress={()=>changeSurface(!fullscreen)}/>
+          {compact&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
         </View>
         <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
           <Button c={c} label="−" accessibilityLabel="Zoom out" disabled={zoom<=1} onPress={()=>setZoom(v=>Math.max(1,v-0.5))}/>
           <Button c={c} label={zoom===1?(fit==="width"?"Fit width":"Fit page"):Math.round(zoom*100)+"%"} accessibilityLabel="Fit page to width" onPress={()=>{setFit("width");setZoom(1);}}/>
           <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=2.5} onPress={()=>setZoom(v=>Math.min(2.5,v+0.5))}/>
-          {viewport>0&&viewport<550&&<View style={{flex:1}}/>}
+          {compact&&<View style={{flex:1}}/>}
           <Button c={c} label="Find" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else setShowSearch(true);}}/>
           <Button c={c} label="⋯" accessibilityLabel="More PDF tools" primary={more||!!panel} onPress={()=>{setMore(v=>!v);if(more)setPanel(null);}}/>
-          {viewport>=550&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
+          {!compact&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
         </View>
       </View>
       {more&&<View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>
@@ -334,7 +372,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
       </View>}
       {showSearch&&<View style={{gap:6}}>
         <View style={{flexDirection:"row",gap:6,alignItems:"center"}}>
-          <TextInput autoFocus accessibilityLabel="Search PDF text" placeholder="Search entire document" placeholderTextColor={c.foregroundMuted} style={[input,{flex:1,minWidth:0}]} value={draft} maxLength={300} onChangeText={v=>{setDraft(v);if(request)cancel();}} onSubmitEditing={start} returnKeyType="search"/>
+          <TextInput autoFocus={readySurface===surface} accessibilityLabel="Search PDF text" placeholder="Search entire document" placeholderTextColor={c.foregroundMuted} style={[input,{flex:1,minWidth:0}]} value={draft} maxLength={300} onChangeText={v=>{setDraft(v);if(request)cancel();}} onSubmitEditing={start} returnKeyType="search"/>
           <Button c={c} label="Search" disabled={!draft.trim()} primary onPress={start}/>
           <Button c={c} label="×" accessibilityLabel="Clear search" onPress={()=>{cancel();setDraft("");}}/>
         </View>
@@ -348,11 +386,11 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
         {!!hits.length&&<Text numberOfLines={2} style={{color:c.foreground,fontSize:12}}>Page {hits[active]?.page+1}: {hits[active]?.snippet}</Text>}
       </View>}
     </View>
-    <View style={{flex:1,minHeight:0}} onLayout={e=>setReadingHeight(Math.floor(e.nativeEvent.layout.height))}>
+    <View style={{flex:1,minHeight:0}} onLayout={e=>{if(surfaceRef.current===surface)setReadingHeight(Math.floor(e.nativeEvent.layout.height));}}>
       {viewport>0&&readingHeight>0&&<ScrollView ref={horizontal} horizontal nestedScrollEnabled style={{flex:1}} contentContainerStyle={{height:readingHeight}}
-        showsHorizontalScrollIndicator={false} scrollEventThrottle={32} onScroll={e=>setHorizontalOffset(e.nativeEvent.contentOffset.x)}>
+        showsHorizontalScrollIndicator={false} scrollEventThrottle={32} onScroll={e=>{if(surfaceRef.current===surface&&restored.current)setHorizontalOffset(e.nativeEvent.contentOffset.x);}}>
         <View style={{width:contentWidth,height:readingHeight,flexShrink:0}}>
-          <FlatList ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialScrollIndex={indexAt(Math.min(layout.rows[saved.page].offset,Math.max(0,(layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length)-readingHeight)))} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
+          <FlatList ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialScrollIndex={indexAt(Math.min(layout.rows[restoreTarget.current.page].offset,Math.max(0,(layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length)-readingHeight)))} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
             nestedScrollEnabled keyboardShouldPersistTaps="handled" onScroll={scroll} getItemLayout={(_,index)=>({index,offset:layout.rows[index].offset,length:layout.rows[index].length})}
             renderItem={({item})=><Page index={item} source={source} width={layout.rows[item].width} height={layout.rows[item].height} rotation={rotation} viewport={contentWidth} c={c}
               boxes={byPage.get(item)??EMPTY_HITS} active={hits[active]?.page===item?hits[active]:undefined}
@@ -370,4 +408,8 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
     </View>
     {viewport>0&&<HorizontalBar c={c} viewport={viewport} contentWidth={contentWidth} offset={horizontalOffset} scrollTo={scrollToX}/>}
   </View>;
+  if(!fullscreen)return body;
+  return <Modal visible animationType="none" presentationStyle="fullScreen" onRequestClose={()=>changeSurface(false)} supportedOrientations={["portrait","portrait-upside-down","landscape-left","landscape-right"]}>
+    <SafeAreaView style={{flex:1,minHeight:0,backgroundColor:c.surface0}}>{body}</SafeAreaView>
+  </Modal>;
 }

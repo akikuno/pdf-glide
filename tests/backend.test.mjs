@@ -4,15 +4,16 @@ import { mkdtemp,writeFile,rm,symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { PNG } from "pngjs";
 import { build } from "esbuild";
 // Exercise the same bundled worker arrangement the Paseo host uses.
 const buildDir=await mkdtemp(join(tmpdir(),"pdf-reader-build-"));
 await build({entryPoints:["server/documents.ts","server/png.ts","shared/search.ts","server/paths.ts"],outdir:buildDir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"},logLevel:"warning"});
-const {openDocument,renderPage,searchDocument,documentOutline,pageText,shutdownReader}=await import(join(buildDir,"server/documents.cjs"));
-const {findText}=await import(join(buildDir,"shared/search.cjs"));
-const {resolvePdf}=await import(join(buildDir,"server/paths.cjs"));
-const {encodeLosslessPng}=await import(join(buildDir,"server/png.cjs"));
+const {openDocument,renderPage,searchDocument,documentOutline,pageText,shutdownReader}=await import(pathToFileURL(join(buildDir,"server/documents.cjs")).href);
+const {findText}=await import(pathToFileURL(join(buildDir,"shared/search.cjs")).href);
+const {resolvePdf}=await import(pathToFileURL(join(buildDir,"server/paths.cjs")).href);
+const {encodeLosslessPng}=await import(pathToFileURL(join(buildDir,"server/png.cjs")).href);
 test("fast PNG encoder preserves exact bytes including alpha compositing and row boundaries",()=>{
   for(const [width,height] of [[1,1],[17,9],[192,128],[1280,720]]){
     const data=Buffer.alloc(width*height*4);

@@ -118,3 +118,7 @@ Production-only dependency installation and compilation with Paseo 0.22.0
 passed. Registry screenshots are captures of the actual compiled file panel
 using an English synthetic PDF in the React Native Web test harness. They are
 not native-device screenshots or captures of the full Paseo application.
+
+## 0.6.0 — Full screen (candidate)
+
+Verification is pending on the dedicated test branch. Browser tests cover React Native Web using a simulated Paseo transport backed by the actual PDFium renderer. They do not certify native iOS, Android, or desktop Paseo applications. No final performance claim is made before the tests complete.

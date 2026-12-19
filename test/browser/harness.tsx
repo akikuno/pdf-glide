@@ -1,0 +1,17 @@
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { PdfReader } from "../../client/reader";
+import { PdfReader as Baseline } from "../../client/.reader-baseline";
+
+const queryClient=new QueryClient({defaultOptions:{queries:{retry:false}}});
+const colors={surface0:"#15171a",surface1:"#202327",border:"#454b53",foreground:"#f5f7fa",foregroundMuted:"#aab1bc",accent:"#426ed6",accentForeground:"#fff",statusDanger:"#ef7171"};
+const file={path:"fixture.pdf",watch:()=>()=>{}};
+const tab={state:undefined,setState:(state:unknown)=>{(window as any).readingState=state;}};
+const Reader=location.search.includes("baseline=1")?Baseline:PdfReader;
+createRoot(document.getElementById("root")!).render(
+  <QueryClientProvider client={queryClient}>
+    <div id="host-panel" style={{display:"flex",width:"min(650px, 94vw)",height:"70vh",overflow:"hidden",border:"1px solid #555"}}>
+      <Reader {...({file,workspaceId:"test",theme:{colors},tab} as any)}/>
+    </div>
+  </QueryClientProvider>
+);

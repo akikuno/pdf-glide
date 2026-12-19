@@ -1,0 +1,137 @@
+// Actual renderer + React Native Web, with a local simulated Paseo client transport.
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+import { chromium,webkit } from "playwright";
+import { createServer } from "node:http";
+import { mkdtemp,writeFile,rm,readFile } from "node:fs/promises";
+import { join,resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { execFileSync } from "node:child_process";
+import { performance } from "node:perf_hooks";
+
+const dir=await mkdtemp(join(tmpdir(),"pdf-glide-web-"));
+const baselinePath=resolve("client/.reader-baseline.tsx");
+let browser,server,shutdownReader;
+try {
+  const baseline=execFileSync("git",["show","c024ce2427b2a3c018a401a461e4e6c3c54c06ed:client/reader.tsx"],{encoding:"utf8"});
+  await writeFile(baselinePath,baseline);
+  await build({entryPoints:["server/documents.ts"],outdir:dir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"}});
+  const api=await import(pathToFileURL(join(dir,"documents.cjs")).href);
+  shutdownReader=api.shutdownReader;
+  const texts=Array.from({length:12},(_,i)=>i===2||i===7?"Target phenotype":"Document page "+(i+1));
+  const objects=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids ["+texts.map((_,i)=>(4+2*i)+" 0 R").join(" ")+"] /Count "+texts.length+" >>","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  for(const [i,t] of texts.entries()){
+    const stream="BT /F1 20 Tf 50 700 Td ("+t+") Tj ET";
+    objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents "+(5+i*2)+" 0 R >>","<< /Length "+Buffer.byteLength(stream)+" >>\nstream\n"+stream+"\nendstream");
+  }
+  let pdf="%PDF-1.4\n",offsets=[0];
+  objects.forEach((o,i)=>{offsets.push(Buffer.byteLength(pdf));pdf+=(i+1)+" 0 obj\n"+o+"\nendobj\n";});
+  const xref=Buffer.byteLength(pdf);
+  pdf+="xref\n0 "+offsets.length+"\n0000000000 65535 f \n"+offsets.slice(1).map(o=>String(o).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<< /Size "+offsets.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n";
+  await writeFile(join(dir,"fixture.pdf"),pdf);
+  await build({entryPoints:["test/browser/harness.tsx"],outfile:join(dir,"bundle.js"),bundle:true,platform:"browser",jsx:"automatic",define:{"process.env.NODE_ENV":'"production"'},alias:{"react-native":"react-native-web"},plugins:[{name:"fixture-sdk",setup(b){
+    b.onResolve({filter:/^@getpaseo\/plugin(?:\/client(?:\/ui)?)?$/},()=>({path:resolve("test/browser/mock-sdk.ts")}));
+  }}]});
+  const bundle=await readFile(join(dir,"bundle.js"));
+  const stats={open:0,search:0,page:0};
+  server=createServer(async(req,res)=>{
+    try{
+      if(req.url==="/bundle.js"){res.setHeader("Content-Type","text/javascript");return res.end(bundle);}
+      if(req.url==="/rpc"){
+        let body="";for await(const chunk of req)body+=chunk;
+        const {name,input:p}=JSON.parse(body);const path="fixture.pdf";
+        let result;
+        if(name==="pdf.open"){stats.open++;result=await api.openDocument(dir,path);}
+        else if(name==="pdf.page"){stats.page++;result=await api.renderPage(dir,path,p.revision,p.page,p.width,p.rotation);}
+        else if(name==="pdf.search"){stats.search++;result=await api.searchDocument(dir,path,p.revision,p.from,p.query,p.skip);}
+        else if(name==="pdf.outline")result=await api.documentOutline(dir,path,p.revision);
+        else if(name==="pdf.text")result=await api.pageText(dir,path,p.revision,p.page);
+        else throw Error("unknown RPC "+name);
+        res.setHeader("Content-Type","application/json");return res.end(JSON.stringify(result));
+      }
+      res.setHeader("Content-Type","text/html");
+      res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body,#root{margin:0;width:100%;height:100%;background:#15171a}#root{display:flex}</style></head><body><div id="root"></div><script src="/bundle.js"></script></body></html>');
+    }catch(e){res.statusCode=500;res.end(String(e));}
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  const url="http://127.0.0.1:"+server.address().port;
+  const engine=process.env.BROWSER_ENGINE==="webkit"?webkit:chromium;
+  browser=await engine.launch({headless:true});
+  const pageLabel=(page,n)=>page.getByLabel("PDF page "+n,{exact:true}).first();
+  const button=(page,name)=>page.getByRole("button",{name,exact:true});
+  const checkPage=async(page,n)=>{
+    await pageLabel(page,n).waitFor({state:"visible",timeout:15000});
+    await page.getByText(n+" / 12",{exact:true}).waitFor({state:"visible",timeout:15000});
+  };
+  for(const viewport of [{width:1200,height:850},{width:390,height:844},{width:820,height:1180}]){
+    const compact=viewport.width<900;
+    const ctx=await browser.newContext({viewport,deviceScaleFactor:compact?2:1,hasTouch:compact,isMobile:compact});
+    const page=await ctx.newPage();
+    const errors=[];page.on("pageerror",e=>errors.push(String(e)));
+    await page.goto(url);
+    await checkPage(page,1);
+    await button(page,"Search entire PDF").click();
+    await page.getByLabel("Search PDF text",{exact:true}).fill("Target");
+    await button(page,"Search").click();
+    await page.getByText("1 / 2",{exact:true}).waitFor({state:"visible"});
+    await checkPage(page,3);
+    await button(page,"Next match").click();
+    await checkPage(page,8);
+    await page.getByText("2 / 2",{exact:true}).waitFor({state:"visible"});
+    await button(page,"Zoom in").click();
+    await page.getByText("150%",{exact:true}).waitFor({state:"visible"});
+    await page.waitForTimeout(300);
+    const openBefore=stats.open,searchBefore=stats.search;
+    let t=performance.now();
+    await button(page,"Enter full screen").click();
+    await button(page,"Exit full screen").waitFor({state:"visible"});
+    await checkPage(page,8);
+    const enter=performance.now()-t;
+    await page.getByText("2 / 2",{exact:true}).waitFor({state:"visible"});
+    await page.getByText("150%",{exact:true}).waitFor({state:"visible"});
+    assert.equal(await page.getByLabel("Search PDF text",{exact:true}).inputValue(),"Target");
+    const dialog=page.getByRole("dialog").first();
+    const bounds=await dialog.boundingBox();
+    assert.ok(bounds&&bounds.width>=viewport.width*.9&&bounds.height>=viewport.height*.9,"modal does not cover viewport "+JSON.stringify(bounds));
+    t=performance.now();
+    if(compact)await button(page,"Exit full screen").click();
+    else await page.keyboard.press("Escape");
+    await button(page,"Enter full screen").waitFor({state:"visible"});
+    await checkPage(page,8);
+    const exit=performance.now()-t;
+    await page.getByText("2 / 2",{exact:true}).waitFor({state:"visible"});
+    await page.getByText("150%",{exact:true}).waitFor({state:"visible"});
+    assert.equal(stats.open,openBefore,"fullscreen reopens document");
+    assert.equal(stats.search,searchBefore,"fullscreen repeats search");
+    assert.deepEqual(errors,[]);
+    console.log("Fullscreen passed",JSON.stringify({viewport,enterMs:Math.round(enter),exitMs:Math.round(exit),reopens:stats.open-openBefore,researches:stats.search-searchBefore}));
+    await ctx.close();
+  }
+  // Compare normal reading in alternating fresh client contexts, with a warm
+  // daemon cache. This measures the browser path, not mobile native hardware.
+  const readings={baseline:[],candidate:[]};
+  for(let i=0;i<4;i++){
+    for(const version of i%2?["candidate","baseline"]:["baseline","candidate"]){
+      const ctx=await browser.newContext({viewport:{width:1200,height:850}});
+      const page=await ctx.newPage();
+      const t=performance.now(),before=stats.page;
+      await page.goto(url+(version==="baseline"?"?baseline=1":""),{waitUntil:"domcontentloaded"});
+      await checkPage(page,1);
+      const ms=performance.now()-t;
+      if(i>0)readings[version].push(ms);
+      console.log("Normal read",version,Math.round(ms),"ms, page RPCs",stats.page-before);
+      await ctx.close();
+    }
+  }
+  const median=a=>[...a].sort((a,b)=>a-b)[Math.floor(a.length/2)];
+  const base=median(readings.baseline),candidate=median(readings.candidate);
+  console.log("Normal read medians (ms)",JSON.stringify({base,candidate,ratio:candidate/base,samples:readings}));
+  assert.ok(candidate<=base*1.35+100,"normal reading has a material slowdown");
+}finally{
+  await browser?.close();
+  if(server)await new Promise(r=>server.close(r));
+  shutdownReader?.();
+  await rm(baselinePath,{force:true});
+  await rm(dir,{recursive:true,force:true});
+}

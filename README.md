@@ -1,9 +1,10 @@
 # PDF Glide for Paseo
 
-A PDF-only file panel for [Paseo](https://github.com/getpaseo/paseo), with full-document text search, highlighted matches, continuous vertical scrolling, and a responsive React Native interface.
+A PDF-only file panel for [Paseo](https://github.com/getpaseo/paseo), with full-document text search, highlighted matches, continuous vertical scrolling, and a responsive React Native interface with an in-app full-screen reading mode.
 
 - Search and navigate matches across all pages.
 - On-demand document outline, page thumbnails and selectable/copyable page text.
+- Enter and exit full screen with a single button (Escape on desktop/web, Android Back, or the on-screen exit button).
 - Restore the reading position, zoom and rotation when the PDF reloads; fit the full page or rotate it without modifying the file.
 - Continuous vertical scroll, a shared horizontal scrollbar when zoomed, page jump, fit-to-width, and zoom controls.
 - Priority rendering of visible pages, adjacent-page prefetch, and bounded in-memory page caching; no Office converter or external PDF command.
@@ -88,6 +89,12 @@ iPhone・Android側にはプラグインを別途インストールする必要�
 - ↻：再読み込み（閲覧位置を保持）
 - ⋯：Contents（目次）、Pages（サムネイル）、Text（ページの文字選択・コピー）、Fit page（全体表示）、Rotate ↻（回転）
 
+## v0.6.0の改善
+
+- ツールバーの「⛶」でPaseoアプリ内の全画面表示に切り替え、終了ボタンで戻れます。PCではEscキー、Androidでは戻る操作にも対応する設計です。OSのタスクバーやブラウザの枠まで非表示にする機能ではありません。
+- 全画面切替時に検索結果・ズーム・読み位置を維持し、既存のページ画像キャッシュを再利用します。新しい表示幅に必要な解像度の画像のみ通常の優先順位で描画します。
+- 実機の互換性確認と検証結果は[検証結果](docs/VERIFICATION.md)を参照してください。
+
 ## v0.5.0の改善
 
 - PNG画像の生成を高速化し、中間画像のメモリ確保を削減しました。画質、JPEG品質、レンダリング解像度、PNG圧縮方式は変更していません。
@@ -122,7 +129,7 @@ Paseoの設定やユーザーワークスペースのファイルを書き換え
 - 1回の検索で全ページを走査します。非常に多い一致は全件数を集計しますが、先頭3000件まで表示・移動・ハイライトできます。
 - PDFの内部文字順や文字マッピングによって検索できない箇所、分割された語句があります。回転・切り抜きに対応していますが、特殊なPDFのハイライト位置にはずれが生じる可能性があります。
 - 日本語フォントが埋め込まれていない一部のPDFでは、daemonホストの既存フォントをWASMに読み込んで代用します（WindowsのMS Gothic・游ゴシック・メイリオ、LinuxのNoto Sans CJK等が候補）。フォントの追加ダウンロードはしません。フォントがない場合や、PDFの圧縮オブジェクト内にのみフォント情報がある場合などは、依然として文字が表示されない可能性があります。
-- 本版は0.5.0です。目次はPDF内にしおりがある場合のみ表示します。ページ画像上の直接文字選択やリンク操作、OCR、注釈編集はありません。Textパネルから現在のページのテキストをコピーできます。閲覧位置は現在のクライアント内とPaseoのタブ状態に保存し、PDF本体は変更しません。画像の多いページは転送量を削減するためJPEGを選択する場合があり、一部の細部に圧縮による画質低下が生じる可能性があります。Windows、iPhone、Androidの実機上の最終確認は利用者環境で行ってください。ズームはボタン操作で、ピンチジェスチャーには対応していません。
+- 本版は0.6.0です。目次はPDF内にしおりがある場合のみ表示します。ページ画像上の直接文字選択やリンク操作、OCR、注釈編集はありません。Textパネルから現在のページのテキストをコピーできます。閲覧位置は現在のクライアント内とPaseoのタブ状態に保存し、PDF本体は変更しません。画像の多いページは転送量を削減するためJPEGを選択する場合があり、一部の細部に圧縮による画質低下が生じる可能性があります。Windows、iPhone、Androidの実機上の最終確認は利用者環境で行ってください。ズームはボタン操作で、ピンチジェスチャーには対応していません。
 - プラグイン本体と依存関係の初回取得にはインターネット接続が必要です。
 
 ## ライセンス
