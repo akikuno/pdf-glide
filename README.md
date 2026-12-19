@@ -28,6 +28,8 @@ paseo plugin update paseo-pdf-reader
 
 The internal plugin ID remains `paseo-pdf-reader` for compatibility with existing installations.
 
+The human-readable version appears at the start of the plugin description. Paseo's Version field for a direct Git installation shows the exact Git commit instead of the package version. The custom PNG icon is included for registry listings; Paseo currently uses an initial for the header of unlisted Git installations.
+
 Requires Paseo 0.13.0 or later and Node.js 22+ with npm on the daemon. The initial installation needs internet access. See [verification](docs/VERIFICATION.md) and the limitations below.
 
 | Desktop | Mobile-width browser |
