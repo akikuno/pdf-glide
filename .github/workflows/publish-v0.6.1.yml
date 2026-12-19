@@ -1,0 +1,51 @@
+name: Publish PDF Glide v0.6.1
+on:
+  push:
+    branches: ["release/v0.6.1-publish"]
+    paths: [".github/workflows/publish-v0.6.1.yml"]
+permissions: {}
+jobs:
+  release:
+    if: github.repository == 'akikuno/pdf-glide' && github.ref == 'refs/heads/release/v0.6.1-publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="fadfbda050774eec58e1f8e742add1c39b341173"
+          if gh release view v0.6.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.6.1" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create v0.6.1 --repo "$GITHUB_REPOSITORY" --target "$target" --title "PDF Glide v0.6.1 — Mobile full-screen exit fix" --latest --notes-file - <<'NOTES'
+          ## Fix
+          - A reported Android status-bar overlay could obscure the full-screen exit control.
+          - Reserve safe spacing on Android and put a clearly labeled Exit button in the second toolbar row on compact layouts.
+          - Keep reading position, zoom and search results when exiting. No PDFium renderer, resolution, image quality, or cache changes.
+
+          ## Verification
+          All six GitHub Actions jobs passed, including 15 full-screen browser scenarios and simulated status-bar touch obstruction in portrait and landscape. Actual native-device behavior after this fix still needs confirmation. 
+          [Verification details](https://github.com/akikuno/pdf-glide/blob/fadfbda050774eec58e1f8e742add1c39b341173/docs/VERIFICATION.md) · [CI run](https://github.com/akikuno/pdf-glide/actions/runs/50551317759)
+
+          ## Update
+          Update PDF Glide in Paseo Settings → Plugins, or run:
+          ```sh
+          paseo plugin update paseo-pdf-reader
+          ```
+
+          ## 日本語
+          Androidの全画面表示でステータスバーに解除ボタンが隠れる問題を修正しました。スマホでは2段目に「Exit」ボタンを表示します。自動テストは全6ジョブ合格。実機での修正後の動作は未確認です。
+          NOTES
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.6.1" --jq '.object.sha')"
+          test "$actual" = "$target"
+          gh release view v0.6.1 --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url
