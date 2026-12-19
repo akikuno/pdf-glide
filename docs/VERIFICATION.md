@@ -84,3 +84,37 @@ page request was 437 ms to 0.69 ms.
 - OCR, encrypted PDFs and unusual font mappings remain unsupported or may have
   incomplete results. Search highlights are covered for ordinary intrinsic
   rotation/crop cases, not every exotic PDF transform.
+
+## 0.5.0 — Lossless PNG encoding
+
+The RGB conversion and PNG Sub filter are fused into a single pass over the
+PDFium RGBA raster. Node's native zlib CRC and the same RLE deflate parameters
+are used; older Node 22 installations without native CRC keep the prior
+implementation. The output dimensions, JPEG quality, PNG filter/compression,
+format-selection heuristic and transfer-size cap remain unchanged.
+
+Three interleaved, fresh-process trials per version used the same synthetic
+fixtures and widths as the earlier benchmark. Results below are medians of
+daemon-side timings; the next page is uncached and the PDFium document is warm.
+
+| PDF | Width | 0.4.0 first | 0.5.0 first | 0.4.0 next | 0.5.0 next |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Charts (PNG) | 900 | 340 ms | 240 ms | 98 ms | 34 ms |
+| Charts (PNG) | 1500 | 448 ms | 313 ms | 221 ms | 63 ms |
+| Text (JPEG) | 900 | 329 ms | 447 ms | 129 ms | 130 ms |
+| Text (JPEG) | 1500 | 541 ms | 526 ms | 378 ms | 339 ms |
+| Complex (JPEG) | 900 | 482 ms | 418 ms | 205 ms | 153 ms |
+| Complex (JPEG) | 1500 | 628 ms | 682 ms | 345 ms | 339 ms |
+
+PNG workloads improved; JPEG encoding was not changed, and measured timings
+for JPEG varied across trials. These are not mobile-device/network timings.
+The first and second pages of each of the three fixtures were rendered at
+requested widths 384, 900, 1500 and 2200, with the second page rotated by 90°.
+All 24 v0.4.0/v0.5.0 outputs matched byte for byte, including their format,
+dimensions and base64 image data. The additional PNG regression test confirms
+identical PNGs for opaque and partially transparent RGBA, including row
+boundaries, against the existing encoder. All 13 backend tests passed.
+Production-only dependency installation and compilation with Paseo 0.22.0
+passed. Registry screenshots are captures of the actual compiled file panel
+using an English synthetic PDF in the React Native Web test harness. They are
+not native-device screenshots or captures of the full Paseo application.

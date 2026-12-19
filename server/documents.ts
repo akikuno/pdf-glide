@@ -1,5 +1,5 @@
 import { open } from "node:fs/promises";
-import { PNG } from "pngjs";
+import { encodeLosslessPng } from "./png";
 import { encode as encodeJpeg } from "jpeg-js";
 import { pdfium, pdfiumGeneration, shutdownPdfium } from "./pdfium";
 import { resolvePdf } from "./paths";
@@ -136,7 +136,7 @@ export async function renderPage(root:string,path:string,revision:string,index:n
         image=encodeJpeg({width,height,data},86).data;
         mimeType="image/jpeg";
       } else {
-        image=PNG.sync.write({width,height,data} as PNG,{colorType:2,deflateLevel:1,filterType:1});
+        image=encodeLosslessPng(data,width,height);
         if(image.length>MAX_IMAGE_BYTES){
           const jpeg=encodeJpeg({width,height,data},86).data;
           if(jpeg.length<image.length){image=jpeg;mimeType="image/jpeg";}

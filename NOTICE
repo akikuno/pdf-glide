@@ -1,4 +1,4 @@
-Paseo PDF Reader uses the worker implementation in server/pdfium.ts and
+PDF Glide uses the worker implementation in server/pdfium.ts and
 server/pdfium-worker.ts adapted from nkwib/paseo-doc-viewer (MIT):
 https://github.com/nkwib/paseo-doc-viewer
 Original copyright: Copyright (c) 2026 nkwib. The MIT notice is in LICENSE.

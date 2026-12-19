@@ -25,6 +25,8 @@ For an existing installation, update it with:
 paseo plugin update paseo-pdf-reader
 ```
 
+The internal plugin ID remains `paseo-pdf-reader` for compatibility with existing installations.
+
 Requires Paseo 0.13.0 or later and Node.js 22+ with npm on the daemon. The initial installation needs internet access. See [verification](docs/VERIFICATION.md) and the limitations below.
 
 | Desktop | Mobile-width browser |
@@ -84,6 +86,10 @@ iPhone・Android側にはプラグインを別途インストールする必要�
 - ↻：再読み込み（閲覧位置を保持）
 - ⋯：Contents（目次）、Pages（サムネイル）、Text（ページの文字選択・コピー）、Fit page（全体表示）、Rotate ↻（回転）
 
+## v0.5.0の改善
+
+- PNG画像の生成を高速化し、中間画像のメモリ確保を削減しました。画質、JPEG品質、レンダリング解像度、PNG圧縮方式は変更していません。
+
 ## v0.4.0の改善
 
 - 高速スクロール中は新規描画要求を抑制し、停止後の表示範囲を優先します。描画済み画像はスクロール中も表示されます。
@@ -114,7 +120,7 @@ Paseoの設定やユーザーワークスペースのファイルを書き換え
 - 1回の検索で全ページを走査します。非常に多い一致は全件数を集計しますが、先頭3000件まで表示・移動・ハイライトできます。
 - PDFの内部文字順や文字マッピングによって検索できない箇所、分割された語句があります。回転・切り抜きに対応していますが、特殊なPDFのハイライト位置にはずれが生じる可能性があります。
 - 日本語フォントが埋め込まれていない一部のPDFでは、daemonホストの既存フォントをWASMに読み込んで代用します（WindowsのMS Gothic・游ゴシック・メイリオ、LinuxのNoto Sans CJK等が候補）。フォントの追加ダウンロードはしません。フォントがない場合や、PDFの圧縮オブジェクト内にのみフォント情報がある場合などは、依然として文字が表示されない可能性があります。
-- 本版は0.4.0です。目次はPDF内にしおりがある場合のみ表示します。ページ画像上の直接文字選択やリンク操作、OCR、注釈編集はありません。Textパネルから現在のページのテキストをコピーできます。閲覧位置は現在のクライアント内とPaseoのタブ状態に保存し、PDF本体は変更しません。画像の多いページは転送量を削減するためJPEGを選択する場合があり、一部の細部に圧縮による画質低下が生じる可能性があります。Windows、iPhone、Androidの実機上の最終確認は利用者環境で行ってください。ズームはボタン操作で、ピンチジェスチャーには対応していません。
+- 本版は0.5.0です。目次はPDF内にしおりがある場合のみ表示します。ページ画像上の直接文字選択やリンク操作、OCR、注釈編集はありません。Textパネルから現在のページのテキストをコピーできます。閲覧位置は現在のクライアント内とPaseoのタブ状態に保存し、PDF本体は変更しません。画像の多いページは転送量を削減するためJPEGを選択する場合があり、一部の細部に圧縮による画質低下が生じる可能性があります。Windows、iPhone、Androidの実機上の最終確認は利用者環境で行ってください。ズームはボタン操作で、ピンチジェスチャーには対応していません。
 - プラグイン本体と依存関係の初回取得にはインターネット接続が必要です。
 
 ## ライセンス

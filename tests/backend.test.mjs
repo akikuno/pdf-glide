@@ -8,10 +8,24 @@ import { PNG } from "pngjs";
 import { build } from "esbuild";
 // Exercise the same bundled worker arrangement the Paseo host uses.
 const buildDir=await mkdtemp(join(tmpdir(),"pdf-reader-build-"));
-await build({entryPoints:["server/documents.ts","shared/search.ts","server/paths.ts"],outdir:buildDir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"},logLevel:"warning"});
+await build({entryPoints:["server/documents.ts","server/png.ts","shared/search.ts","server/paths.ts"],outdir:buildDir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"},logLevel:"warning"});
 const {openDocument,renderPage,searchDocument,documentOutline,pageText,shutdownReader}=await import(join(buildDir,"server/documents.cjs"));
 const {findText}=await import(join(buildDir,"shared/search.cjs"));
 const {resolvePdf}=await import(join(buildDir,"server/paths.cjs"));
+const {encodeLosslessPng}=await import(join(buildDir,"server/png.cjs"));
+test("fast PNG encoder preserves exact bytes including alpha compositing and row boundaries",()=>{
+  for(const [width,height] of [[1,1],[17,9],[192,128],[1280,720]]){
+    const data=Buffer.alloc(width*height*4);
+    for(let i=0;i<data.length;i+=4){
+      data[i]=(i*23+13)%256;data[i+1]=(i*17+97)%256;data[i+2]=(i*7+181)%256;
+      data[i+3]=i%12===0?255:(i*11+3)%256;
+    }
+    const reference=PNG.sync.write({width,height,data},{colorType:2,deflateLevel:1,filterType:1});
+    const fast=encodeLosslessPng(data,width,height);
+    assert.deepEqual(fast,reference);
+    assert.deepEqual(PNG.sync.read(fast).data,PNG.sync.read(reference).data);
+  }
+});
 function fixture(texts, extra=""){
   const n=texts.length;
   const objects=["<< /Type /Catalog /Pages 2 0 R >>",`<< /Type /Pages /Kids [${texts.map((_,i)=>`${4+i*2} 0 R`).join(" ")}] /Count ${n} >>`,"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
