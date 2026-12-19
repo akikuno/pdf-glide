@@ -64,7 +64,7 @@ try {
     await pageLabel(page,n).waitFor({state:"visible",timeout:15000});
     await page.getByText(n+" / 12",{exact:true}).waitFor({state:"visible",timeout:15000});
   };
-  for(const viewport of [{width:1200,height:850},{width:390,height:844},{width:820,height:1180}]){
+  for(const viewport of [{width:1200,height:850},{width:320,height:640},{width:390,height:844},{width:820,height:1180},{width:844,height:390}]){
     const compact=viewport.width<900;
     const ctx=await browser.newContext({viewport,deviceScaleFactor:compact?2:1,hasTouch:compact,isMobile:compact});
     const page=await ctx.newPage();
@@ -94,6 +94,14 @@ try {
     const dialog=page.getByRole("dialog").first();
     const bounds=await dialog.boundingBox();
     assert.ok(bounds&&bounds.width>=viewport.width*.9&&bounds.height>=viewport.height*.9,"modal does not cover viewport "+JSON.stringify(bounds));
+    if(viewport.width===390){
+      await page.setViewportSize({width:844,height:390});
+      await checkPage(page,8);
+      await page.getByText("2 / 2",{exact:true}).waitFor({state:"visible"});
+      await page.setViewportSize(viewport);
+      await checkPage(page,8);
+      console.log("Full screen portrait/landscape resize passed");
+    }
     t=performance.now();
     if(compact)await button(page,"Exit full screen").click();
     else await page.keyboard.press("Escape");
