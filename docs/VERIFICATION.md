@@ -249,3 +249,32 @@ existing regression threshold; the limited samples, especially on WebKit,
 do not establish equal performance. Actual Android/iOS native device
 verification of this layout revision remains outstanding. This documentation
 is the only change after the test run.
+
+## 0.6.3 — Third-party license compliance (2026-12-20 JST)
+
+- Pinned `@hyzyla/pdfium` 3.0.1 and retained its complete upstream PDFium
+  third-party notices and wrapper license. The 3.0.0 and 3.0.1 npm archives
+  have identical `dist/pdfium.wasm` SHA-256
+  (`beeaf5bbff216d555fecec7cd486072838c4632a2272d31b52ef1fd05008fe7c`);
+  the JavaScript wrapper changed, so actual rendering was regression-tested.
+- Added the upstream DBHQ Consulting Ltd MIT license, jpeg-js license and
+  encoder/decoder acknowledgements including Apache-2.0, and pngjs license.
+  New tests verify the copied runtime notices match pinned installed packages.
+  `.gitattributes` preserves original license-file bytes during Git checkouts.
+- In the local Linux environment, Node.js 24.24.0 passed `npm ci --ignore-scripts`,
+  `npm run typecheck`, all 16 tests (none skipped), and a separate clean
+  production-only `npm ci --omit=dev --ignore-scripts` with license comparisons.
+- [GitHub Actions run 50561752315](https://github.com/akikuno/pdf-glide/actions/runs/50561752315)
+  verified `17351fef8fc0444b6329e55686e060513c4c53ab`: all six jobs passed
+  on Node.js 22, covering Linux, Windows and macOS backend/type checks and
+  Chromium/WebKit browser tests at five viewport sizes each.
+- Earlier candidate runs exposed a Windows checkout line-ending mismatch
+  in the new exact-license test and a missing toolbar bounding box immediately
+  after a landscape viewport change. Those were addressed by preserving the
+  license bytes and waiting for the Exit control to be genuinely actionable
+  before checking its position (without clicking it). No runtime UI, rendering,
+  search or cache code was modified by these fixes.
+
+Native Android/iOS and the actual user's Paseo installation were not tested;
+these are automated backend and browser-harness results, not native-device
+validation. Only this verification record was added after the passing run.
