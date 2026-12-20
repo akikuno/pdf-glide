@@ -1,0 +1,79 @@
+name: Publish PDF Glide
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      - name: Package and verify a clean production install
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          cp -R index.client.tsx index.server.ts client server shared assets third-party-licenses LICENSE NOTICE README*.md OVERVIEW.md paseo-plugin.json package.json dist/
+          mkdir dist/docs
+          cp docs/*.png dist/docs/
+          cp package-lock.json dist/npm-shrinkwrap.json
+          cd dist
+          node <<'NODE'
+          const fs = require('node:fs');
+          const pkg = require('./package.json');
+          const lock = require('./npm-shrinkwrap.json');
+          const plugin = require('./paseo-plugin.json');
+          if (pkg.name !== 'pdf-glide' || plugin.id !== 'paseo-pdf-reader' ||
+              !/^\d+\.\d+\.\d+$/.test(pkg.version) || lock.version !== pkg.version ||
+              !plugin.description.startsWith('v' + pkg.version + ' — ') ||
+              (process.env.GITHUB_EVENT_NAME === 'release' && process.env.RELEASE_TAG !== 'v' + pkg.version))
+            throw Error('Check release tag, package, lockfile and plugin metadata');
+          delete pkg.private;
+          delete pkg.scripts;
+          pkg.repository = { type: 'git', url: 'git+https://github.com/akikuno/pdf-glide.git' };
+          fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          NODE
+          npm pack --ignore-scripts --pack-destination ..
+          cd ..
+          mkdir unpacked
+          tar -xzf pdf-glide-*.tgz -C unpacked
+          diff -qr dist unpacked/package
+          cd unpacked/package
+          npm ci --omit=dev --ignore-scripts
+          node -e "for (const name of Object.keys(require('./package.json').dependencies)) require('node:fs').accessSync('node_modules/' + name + '/package.json')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: pdf-glide-*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    if: github.event_name == 'release' && github.repository == 'akikuno/pdf-glide'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v5
+        with:
+          name: npm-package
+      - run: npm publish pdf-glide-*.tgz --access public --provenance --ignore-scripts
