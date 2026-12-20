@@ -130,7 +130,13 @@ try {
       await page.setViewportSize({width:844,height:390});
       await checkPage(page,8);
       await page.getByText("2 / 2",{exact:true}).waitFor({state:"visible"});
-      const landscapeExit=await button(page,"Exit full screen").boundingBox();
+      // React Native Web can briefly detach/recreate the toolbar during a
+      // viewport resize, even while the cached page and match count are visible.
+      // Wait for the real control to be stable and receive pointer events
+      // without actually clicking it, then retain the status-bar clearance check.
+      const landscapeButton=button(page,"Exit full screen");
+      await landscapeButton.click({trial:true,timeout:15000});
+      const landscapeExit=await landscapeButton.boundingBox();
       assert.ok(landscapeExit&&landscapeExit.y>=48,"Landscape Exit overlaps system bar");
       await page.setViewportSize(viewport);
       await checkPage(page,8);
