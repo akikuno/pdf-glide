@@ -1,11 +1,46 @@
-PDF Glide uses the worker implementation in server/pdfium.ts and
-server/pdfium-worker.ts adapted from nkwib/paseo-doc-viewer (MIT):
+PDF Glide — third-party acknowledgements
+
+Source code adapted from other plugins
+-------------------------------------
+
+The worker implementation in server/pdfium.ts and server/pdfium-worker.ts,
+and workspace/path-resolution logic in server/paths.ts, are adapted from
+nkwib/paseo-doc-viewer (MIT):
 https://github.com/nkwib/paseo-doc-viewer
 Original copyright: Copyright (c) 2026 nkwib. The MIT notice is in LICENSE.
-The new PDF-only server, search, file panel and reading UI are separate code.
 
-Dependencies are not redistributed here. They are installed from npm using the
-pinned package-lock.json. @hyzyla/pdfium is MIT and bundles PDFium (BSD-3-Clause)
-and its third-party notices, including FreeType and other components; see
-https://github.com/hyzyla/pdfium and https://pdfium.googlesource.com/pdfium/.
-pngjs is MIT. See the installed packages' licenses and notices.
+The upstream paseo-doc-viewer NOTICE identifies the realpath containment
+logic in server/paths.ts as adapted from DBHQ's paseo-file-viewer:
+https://github.com/dbhq-uk/paseo-file-viewer
+Copyright (c) 2026 DBHQ Consulting Ltd (MIT).
+The original license is reproduced in
+third-party-licenses/dbhq-paseo-file-viewer/LICENSE.
+The PDF-only reader UI and other new plugin code are developed separately.
+
+Runtime libraries
+-----------------
+
+The source repository does not include npm dependency binaries or code.
+Dependencies are installed from npm using the pinned package-lock.json.
+The following license texts and upstream acknowledgements are also retained
+in this repository so they can accompany a compiled plugin distribution.
+
+* @hyzyla/pdfium 3.0.1 — MIT wrapper, with PDFium WebAssembly and embedded
+  third-party components under their own licenses (including BSD-3-Clause,
+  Apache-2.0, FreeType License and others). The complete upstream notices
+  for the bundled PDFium build and the wrapper license are reproduced in
+  third-party-licenses/hyzyla-pdfium/THIRD_PARTY_NOTICES.md and LICENSE.md.
+  https://github.com/hyzyla/pdfium
+  https://pdfium.googlesource.com/pdfium/
+* jpeg-js 0.4.4 — BSD-3-Clause; its upstream notices also identify the
+  Adobe-derived encoder (BSD-style license) and jpgjs decoder (Apache-2.0).
+  Copyright (c) 2014, Eugene Ware; copyright (c) 2008, Adobe Systems
+  Incorporated; copyright 2011 notmasteryet; encoder port by Andreas Ritter.
+  See third-party-licenses/jpeg-js/LICENSE, UPSTREAM-NOTICES.md and
+  APACHE-2.0.txt. https://github.com/jpeg-js/jpeg-js
+* pngjs 7.0.0 — MIT. See third-party-licenses/pngjs/LICENSE.
+  https://github.com/pngjs/pngjs
+
+Other installed packages retain their own license notices. When distributing
+a compiled or bundled copy, include the applicable notices and licenses for
+all incorporated third-party code, not just the plugin's MIT LICENSE.
