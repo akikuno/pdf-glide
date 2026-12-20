@@ -1,0 +1,2 @@
+# Preserve the exact bytes of upstream license documents, including line endings.
+third-party-licenses/** -text
