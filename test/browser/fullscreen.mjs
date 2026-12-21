@@ -321,6 +321,57 @@ try {
     console.log("Tablet zoom and scroll passed, injected render fault:",fault);
     await page.close();
   }
+  if(engine===chromium){
+    // React Query drops unused tile results after 2.5s. The visible four
+    // images still exist in the reader when scrolling exposes the next pair.
+    const page=await browser.newPage({viewport:{width:1200,height:900},deviceScaleFactor:3});
+    const requests=[],selection=[];
+    page.on("request",req=>{
+      if(!req.url().endsWith("/rpc"))return;
+      const {name,input:p}=req.postDataJSON();
+      if(name==="pdf.tile")requests.push([p.page,p.row,p.col]);
+      if(name==="pdf.selection")selection.push(p.page);
+    });
+    const waitTiles=count=>page.waitForFunction(n=>{
+      const images=document.querySelectorAll('[data-testid="pdf-detail"] img');
+      return images.length===n&&Array.from(images).every(img=>img.naturalWidth>0);
+    },count,{timeout:8000});
+    await page.goto(url);
+    await checkPage(page,1);
+    await page.getByLabel("Select PDF text").first().waitFor();
+    await page.waitForTimeout(800);
+    assert.deepEqual(selection,[0],"offscreen preview should not fetch glyphs");
+    for(let i=0;i<3;i++)await button(page,"Zoom in").click();
+    await page.getByText("250%",{exact:true}).waitFor();
+    await waitTiles(4);
+    await page.waitForTimeout(3100);
+    requests.length=0;
+    await page.mouse.move(200,300);
+    await page.mouse.wheel(0,210);
+    await waitTiles(6);
+    await page.waitForTimeout(250);
+    assert.deepEqual(requests.sort(),[[0,2,0],[0,2,1]],"only request newly visible tiles");
+    console.log("Scroll after cache expiry passed",requests);
+    // The next two tiles are independent. A failed first request must
+    // leave the preview underneath and still allow the second to render.
+    let rejected=false;
+    await page.route("**/rpc",route=>{
+      const {name,input}=route.request().postDataJSON();
+      if(name==="pdf.tile"&&input.row===3&&!rejected){
+        rejected=true;
+        return route.fulfill({status:503,body:"Test: unavailable tile"});
+      }
+      return route.continue();
+    });
+    requests.length=0;
+    await page.mouse.wheel(0,340);
+    await waitTiles(5);
+    assert.ok(rejected);
+    assert.deepEqual(requests.sort(),[[0,3,0],[0,3,1]]);
+    await pageLabel(page,1).waitFor();
+    console.log("Independent tile failure recovery passed");
+    await page.close();
+  }
   const checkCompactToggle=async(page,name,container)=>{
     const mode=await button(page,name).boundingBox();
     const more=await button(page,"More PDF tools").boundingBox();

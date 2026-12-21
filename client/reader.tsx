@@ -86,14 +86,16 @@ const Page=memo(function Page({index,source,width,height,viewport,x,y,visibleWid
       return best;
     }});
   const imageSource=useMemo(()=>q.data ? {uri:`data:${q.data.mimeType??"image/png"};base64,${q.data.data}`} : undefined,[q.data]);
+  // Adjacent pages can prefetch their raster. Only visible pages need glyphs or tiles.
+  const visible=x<width&&y<height&&x+visibleWidth>0&&y+visibleHeight>0;
   const body=<View style={{width,height,backgroundColor:"#fff",position:"relative",overflow:"hidden"}}>
     {imageSource?<Image accessibilityLabel={`PDF page ${index+1}`} source={imageSource} style={{width,height}} resizeMode="stretch"/>:
      q.error?<Message c={{...c,foreground:"#182230"} as Colors} text={formatError(q.error)} retry={()=>void q.refetch()}/>:
      <View style={{flex:1,alignItems:"center",justifyContent:"center"}}><ActivityIndicator color="#52687d"/></View>}
-    {enabled&&q.data&&!q.isPlaceholderData&&x<width&&y<height&&x+visibleWidth>0&&y+visibleHeight>0&&
-      <Detail source={source} index={index} rotation={rotation} width={width} height={height} previewWidth={q.data.width}
+    {visible&&q.data&&!q.isPlaceholderData&&
+      <Detail enabled={enabled} source={source} index={index} rotation={rotation} width={width} height={height} previewWidth={q.data.width}
         x={x} y={y} visibleWidth={visibleWidth} visibleHeight={visibleHeight}/>}
-    {enabled&&q.data&&<SelectionLayer source={source} index={index} width={width} height={height} rotation={rotation}/> }
+    {visible&&q.data&&<SelectionLayer enabled={enabled} source={source} index={index} width={width} height={height} rotation={rotation}/>}
     {q.data&&boxes.map(hit=>hit.boxes.map((box,i)=>{const b=rotateBox(box,rotation);return <View key={hit.start+":"+i} pointerEvents="none" style={{position:"absolute",left:b.x*width,top:b.y*height,width:Math.max(2,b.width*width),height:Math.max(2,b.height*height),backgroundColor:active?.page===index&&active.start===hit.start?"rgba(255,153,38,0.52)":"rgba(255,225,38,0.40)",borderWidth:active?.page===index&&active.start===hit.start?1:0,borderColor:"#dc6900"}}/>;}))}
   </View>;
   return <View style={{height:height+LABEL_HEIGHT+PAGE_GAP,width:viewport,alignItems:"center",paddingBottom:PAGE_GAP}}>

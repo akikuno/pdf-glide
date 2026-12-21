@@ -7,11 +7,12 @@ import {selectionRpc} from "../shared/rpc";
 import {bindSelection} from "./web";
 
 type Props={source:{workspaceId:string;path:string;revision:string};index:number;width:number;height:number;rotation:number};
-export function SelectionLayer(props:Props){
+export function SelectionLayer({enabled,...props}:Props&{enabled:boolean}){
   const {source,index}=props;
   const fetch=useRpc(selectionRpc);
   const q=useQuery({queryKey:["pdf-reader.selection",source.workspaceId,source.path,source.revision,index],
-    queryFn:()=>fetch({...source,page:index}),staleTime:Infinity,gcTime:15000,retry:false});
+    queryFn:()=>fetch({...source,page:index}),enabled,staleTime:Infinity,gcTime:15000,retry:false});
+  // Keep existing selection and highlights visible while a fling pauses new RPCs.
   return q.data?.glyphs.length?<Overlay {...props} glyphs={q.data.glyphs}/>:null;
 }
 function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[]}){

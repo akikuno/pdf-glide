@@ -119,7 +119,7 @@ function restart(culprit?: { job: Job; error: Error }): void {
   worker = undefined;
   generation++;
   void dead?.terminate();
-  const lost = (job: Job) => job.request.op !== "open" && opened.has(job.request.key);
+  const lost = (job: Job) => job.request.op !== "open" && job.request.op !== "stats" && opened.has(job.request.key);
   const victims = [...(running ? [running] : []), ...queue.filter(lost)];
   queue.splice(0, queue.length, ...queue.filter((job) => !lost(job)));
   opened.clear();

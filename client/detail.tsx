@@ -1,13 +1,13 @@
 ﻿import {useRpc} from "@getpaseo/plugin/client";
 import {useQueryClient} from "@tanstack/react-query";
-import {Component,memo,useEffect,useMemo,useRef,useState} from "react";
+import {Component,memo,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {Image,PixelRatio,View} from "react-native";
 import {tileRpc} from "../shared/rpc";
 import {MAX_EDGE,TILE_SIZE,tileBounds} from "../shared/tiles";
 
 type Props={
   source:{workspaceId:string;path:string;revision:string};index:number;rotation:number;
-  width:number;height:number;previewWidth:number;
+  width:number;height:number;previewWidth:number;enabled:boolean;
   x:number;y:number;visibleWidth:number;visibleHeight:number;
 };
 type Sources=Record<string,string>;
@@ -20,18 +20,21 @@ class DetailBoundary extends Component<{children:import("react").ReactNode}> {
 }
 
 export function Detail(props:Props){
-  return <DetailBoundary><DetailGrid {...props}/></DetailBoundary>;
+  const {workspaceId,path,revision}=props.source;
+  // Tile coordinates are local to a single document revision.
+  return <DetailBoundary key={workspaceId+"\0"+path+"\0"+revision}><DetailGrid {...props}/></DetailBoundary>;
 }
 
 // The preview stays underneath. Keep overlapping tiles while scrolling, and
 // stop queuing work for the old viewport as soon as its grid changes.
-const DetailGrid=memo(function DetailGrid({source,index,rotation,width,height,previewWidth,x,y,visibleWidth,visibleHeight}:Props){
+const DetailGrid=memo(function DetailGrid({source,index,rotation,width,height,previewWidth,enabled,x,y,visibleWidth,visibleHeight}:Props){
   const render=useRpc(tileRpc);
   const rpc=useRef(render);
   rpc.current=render;
   const cache=useQueryClient();
   const {workspaceId,path,revision}=source;
-  const [sources,setSources]=useState<Sources>({});
+  const retained=useRef<Sources>({});
+  const [sources,setSources]=useState(retained.current);
   const scale=Math.min(Math.max(2,Math.min(4,PixelRatio.get())),MAX_EDGE/Math.max(width,height),
     Math.sqrt(10000000/(Math.min(width,visibleWidth)*Math.min(height,visibleHeight))));
   const fullWidth=Math.max(1,Math.round(width*scale)),fullHeight=Math.max(1,Math.round(height*scale));
@@ -51,21 +54,25 @@ const DetailGrid=memo(function DetailGrid({source,index,rotation,width,height,pr
     }
     return result.sort((a,b)=>a.distance-b.distance);
   },[index,rotation,fullWidth,fullHeight,firstRow,lastRow,firstCol,lastCol,needed]);
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     let stopped=false;
-    // The current grid owns geometry. Async results supply only the URI for a
-    // coordinate, never a second array whose entries must match the grid.
-    setSources(old=>{
-      const keep:Sources={};
-      for(const {key} of tiles)if(old[key])keep[key]=old[key];
-      return keep;
-    });
-    if(!tiles.length)return;
-    function publish(key:string,uri:string){
-      setSources(old=>old[key]===uri?old:{...old,[key]:uri});
+    // Keep a snapshot for the next grid even if React batches image updates.
+    // A displayed URI can outlive the query cache. Only fetch missing tiles.
+    function publish(next:Sources){
+      retained.current=next;
+      setSources(next);
     }
+    const keep:Sources={};
+    const missing=tiles.filter(({key})=>{
+      const uri=retained.current[key];
+      if(uri)keep[key]=uri;
+      return !uri;
+    });
+    if(Object.keys(keep).length<Object.keys(retained.current).length)publish(keep);
+    // Pause requests during a fling without losing the overlapping images.
+    if(!enabled||!missing.length)return;
     async function refine(){
-      for(const {tile,key} of tiles){
+      for(const {tile,key} of missing){
         if(stopped)return;
         try{
           const image=await cache.fetchQuery({
@@ -74,16 +81,16 @@ const DetailGrid=memo(function DetailGrid({source,index,rotation,width,height,pr
           });
           if(stopped)return;
           if(!image?.data||!image.mimeType)continue;
-          publish(key,`data:${image.mimeType};base64,${image.data}`);
+          publish({...retained.current,[key]:`data:${image.mimeType};base64,${image.data}`});
         }catch{
-          // A failed enhancement must never obscure the working preview.
-          return;
+          // Leave the preview visible at this coordinate and finish the others.
+          continue;
         }
       }
     }
     const timer=setTimeout(()=>void refine(),160);
     return ()=>{stopped=true;clearTimeout(timer);};
-  },[workspaceId,path,revision,index,rotation,tiles,cache]);
+  },[workspaceId,path,revision,index,rotation,tiles,cache,enabled]);
   return <>{tiles.map(({key,bounds:b})=>sources[key]?
     <View key={key} pointerEvents="none" style={{position:"absolute",overflow:"hidden",left:b.left/sx,top:b.top/sy,width:Math.min(TILE_SIZE,b.fullWidth-b.left)/sx,height:Math.min(TILE_SIZE,b.fullHeight-b.top)/sy}}>
       <Image testID="pdf-detail" accessible={false} source={{uri:sources[key]}} resizeMode="stretch" style={{position:"absolute",left:(b.x-b.left)/sx,top:(b.y-b.top)/sy,width:b.width/sx,height:b.height/sy}}/>

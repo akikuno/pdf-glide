@@ -32,11 +32,46 @@ function cache(key: string, value: Raster) {
   }
   return value;
 }
+type Size = { width: number; height: number };
+// Page sizes outlive the worker's document handle, so a cache lookup can tell which raster a
+// request resolves to without waiting for PDFium. Sparse per document; a few recent documents.
+const geometry = new Map<string, Size[]>();
+const GEOMETRY_DOCUMENTS = 8;
+const documentId = (path: string, revision: string) => JSON.stringify([path, revision]);
+function knownSize(path: string, revision: string, index: number): Size | undefined {
+  return geometry.get(documentId(path, revision))?.[index];
+}
+function rememberSizes(path: string, revision: string, sizes: Size[]) {
+  const id = documentId(path, revision);
+  geometry.delete(id);
+  geometry.set(id, sizes);
+  while (geometry.size > GEOMETRY_DOCUMENTS) geometry.delete(geometry.keys().next().value!);
+}
+function rememberSize(path: string, revision: string, index: number, size: Size) {
+  const sizes = geometry.get(documentId(path, revision)) ?? [];
+  sizes[index] ??= size;
+  rememberSizes(path, revision, sizes);
+}
+// A page raster is limited in edge length and area. Every request at or past those limits
+// renders at the same scale.
+function pageScale(size: Size, targetWidth: number) {
+  const limit = Math.min(2600/Math.max(size.width,size.height), Math.sqrt(4_500_000/(size.width*size.height)));
+  const wanted = targetWidth/size.width;
+  return wanted < limit ? { scale: wanted, capped: false } : { scale: limit, capped: true };
+}
+const turned = (size: Size, rotation: number): Size => rotation%2 ? { width: size.height, height: size.width } : size;
+// Capped page requests share one entry whatever width they asked for. Without the page size
+// the key is the requested width, which can only miss.
+function rasterKey(path: string, revision: string, index: number, targetWidth: number, rotation: number, clip: object | undefined, size: Size | undefined) {
+  const width = !clip && size && pageScale(turned(size, rotation), targetWidth).capped ? "max" : targetWidth;
+  return JSON.stringify([path, revision, index, width, rotation, clip]);
+}
 let current: Entry | undefined;
 let serial = 0;
 let idleTimer: NodeJS.Timeout | undefined;
 function releaseCaches() {
   rasterCache.clear();
+  geometry.clear();
   cacheBytes=0;
   continuation=undefined;
 }
@@ -102,6 +137,7 @@ export function openDocument(root: string, path: string) {
           throw new Error("PDF contains unsupported page dimensions.");
       }
       doc.pages = pages;
+      rememberSizes(doc.path, doc.revision, pages);
     }
     return { revision: doc.revision, pages: doc.pages };
   });
@@ -110,26 +146,35 @@ export async function renderPage(root:string,path:string,revision:string,index:n
   const clip=tile&&tileBounds(tile);
   // Serving an existing raster never touches PDFium. Avoid waiting for in-flight
   // renders or search batches, but always revalidate the file before returning.
-  const keyFor = (resolvedPath:string) => JSON.stringify([resolvedPath, revision, index, targetWidth, rotation, clip]);
+  const keyFor = (resolvedPath:string, size:Size|undefined) => rasterKey(resolvedPath, revision, index, targetWidth, rotation, clip, size);
   if (pending > 0 && rasterCache.size > 0) {
     const file = await resolvePdf(root,path);
     if (file.revision !== revision) throw new Error("PDF changed; reload it.");
-    const cached = getCached(keyFor(file.path));
+    const cached = getCached(keyFor(file.path, knownSize(file.path, revision, index)));
     if (cached) return cached;
   }
   return execute(async () => {
     const file = await resolvePdf(root,path);
     if(file.revision!==revision) throw new Error("PDF changed; reload it.");
-    const cacheKey = keyFor(file.path);
-    const cached = getCached(cacheKey);
-    if (cached) return cached;
+    // A known page size settles the key, so a hit needs neither the document nor PDFium.
+    let original = knownSize(file.path, revision, index);
+    if (original) {
+      const cached = getCached(keyFor(file.path, original));
+      if (cached) return cached;
+    }
     const doc = await load(root,path,revision,file);
     ensurePage(doc,index);
-    const original = doc.pages?.[index] ?? await pdfium({ op:"size",key:doc.key,index });
-    const size=rotation%2?{width:original.height,height:original.width}:original;
+    if (!original) {
+      original = doc.pages?.[index] ?? await pdfium({ op:"size",key:doc.key,index });
+      rememberSize(file.path, revision, index, original);
+      const cached = getCached(keyFor(file.path, original));
+      if (cached) return cached;
+    }
+    const cacheKey = keyFor(file.path, original);
+    const size=turned(original,rotation);
     if(clip&&Math.abs(clip.fullWidth*size.height-clip.fullHeight*size.width)>size.width+size.height)
       throw Error("PDF tile aspect ratio mismatch");
-    let scale = Math.min(targetWidth/size.width, 2600/Math.max(size.width,size.height), Math.sqrt(4_500_000/(size.width*size.height)));
+    let {scale} = pageScale(size,targetWidth);
     for(let attempt=0; attempt<6; attempt++) {
       const width = clip?.width??Math.max(1,Math.floor(size.width*scale)),height = clip?.height??Math.max(1,Math.floor(size.height*scale));
       const result = await pdfium({ op:"render",key:doc.key,index,width,height,rotation,clip,maxBytes:MAX_IMAGE_BYTES });
@@ -199,4 +244,9 @@ export function searchDocument(root:string,path:string,revision:string,from:numb
   });
 }
 
+// Diagnostics for tests and measurements: the worker's page handle counters. Counters restart
+// with each worker.
+export function readerStats() {
+  return execute(() => pdfium({ op: "stats" }));
+}
 export function shutdownReader(){current=undefined;clearTimeout(idleTimer);releaseCaches();shutdownPdfium();}

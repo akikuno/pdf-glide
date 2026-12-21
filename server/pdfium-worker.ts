@@ -22,7 +22,8 @@ export type PdfiumRequest =
   | { op: "outline"; key: string }
   | { op: "selection"; key:string; index:number }
   | { op: "text"; key: string; index: number }
-  | { op: "boxes"; key: string; index: number; ranges: [start: number, count: number][] };
+  | { op: "boxes"; key: string; index: number; ranges: [start: number, count: number][] }
+  | { op: "stats" };
 
 export interface PdfiumResults {
   open: { pageCount: number };
@@ -34,6 +35,8 @@ export interface PdfiumResults {
   selection: { glyphs:number[] };
   text: { text: string };
   boxes: { boxes: SearchBox[][] };
+  // Handles this worker has loaded and closed, and whether it is keeping one of each.
+  stats: { pageLoads: number; pageCloses: number; textLoads: number; textCloses: number; heldPage: boolean; heldText: boolean };
 }
 
 // `load` carries FPDF_GetLastError for a document that did not open; `missing` means the worker
@@ -102,24 +105,57 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit, enco
     return entry;
   }
 
+  // The page used last stays loaded, with its text page once a call needs one, so the tiles of a
+  // page and a search's text and highlight boxes share one parse. Another page, a failed call
+  // and closing the document each release it; nothing else outlives a call.
+  let kept: { key: string; index: number; page: number; text: number } | undefined;
+  const counts = { pageLoads: 0, pageCloses: 0, textLoads: 0, textCloses: 0 };
+
+  function release(module: Module): void {
+    const entry = kept;
+    if (!entry) return;
+    kept = undefined;
+    if (entry.text) {
+      module._FPDFText_ClosePage(entry.text);
+      counts.textCloses++;
+    }
+    module._FPDF_ClosePage(entry.page);
+    counts.pageCloses++;
+  }
+
   function withPage<T>(module: Module, key: string, index: number, use: (page: number) => T): T {
-    const page = module._FPDF_LoadPage(held(key).document, index);
-    if (!page) throw new Error(`Page ${index + 1} could not be loaded`);
+    const document = held(key).document;
+    let entry = kept;
+    if (!entry || entry.key !== key || entry.index !== index) {
+      release(module);
+      const page = module._FPDF_LoadPage(document, index);
+      if (!page) throw new Error(`Page ${index + 1} could not be loaded`);
+      counts.pageLoads++;
+      entry = kept = { key, index, page, text: 0 };
+    }
     try {
-      return use(page);
-    } finally {
-      module._FPDF_ClosePage(page);
+      return use(entry.page);
+    } catch (error) {
+      // Never reuse a page a call failed on. A trapped module cannot close it; the host replaces
+      // this worker, so report the original failure.
+      try {
+        release(module);
+      } catch {}
+      throw error;
     }
   }
 
+  // Only called inside withPage, for the page it holds.
   function withTextPage<T>(module: Module, page: number, use: (textPage: number) => T): T {
-    const textPage = module._FPDFText_LoadPage(page);
-    if (!textPage) throw new Error("The page text could not be loaded");
-    try {
-      return use(textPage);
-    } finally {
-      module._FPDFText_ClosePage(textPage);
+    const entry = kept;
+    if (!entry || entry.page !== page) throw new Error("The page text could not be loaded");
+    if (!entry.text) {
+      const textPage = module._FPDFText_LoadPage(page);
+      if (!textPage) throw new Error("The page text could not be loaded");
+      counts.textLoads++;
+      entry.text = textPage;
     }
+    return use(entry.text);
   }
 
   // PDFium's WASM filesystem cannot see the daemon's OS fonts. Mount a single
@@ -159,6 +195,7 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit, enco
         module.FS.writeFile("/usr/share/fonts/Japanese-" + (path.endsWith(".ttf") ? "fallback.ttf" : "fallback.ttc"), font);
         // There are no live documents at this point, so PDFium can refresh its
         // font list without invalidating any document or page handles.
+        release(module);
         module._FPDF_DestroyLibrary();
         module._FPDF_InitLibrary();
         japaneseFontAvailable = true;
@@ -198,6 +235,8 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit, enco
     const entry = documents.get(key);
     if (!entry) return null;
     documents.delete(key);
+    // A page must be closed before its document.
+    if (kept?.key === key) release(module);
     module._FPDF_CloseDocument(entry.document);
     module.wasmExports.free(entry.data);
     return null;
@@ -385,6 +424,8 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit, enco
         return { value: selection(module,request.key,request.index) };
       case "boxes":
         return { value: boxes(module, request.key, request.index, request.ranges) };
+      case "stats":
+        return { value: { ...counts, heldPage: !!kept, heldText: !!kept?.text } };
     }
   }
 

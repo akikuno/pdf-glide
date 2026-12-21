@@ -9,8 +9,9 @@ import { PNG } from "pngjs";
 import { build } from "esbuild";
 // Exercise the same bundled worker arrangement the Paseo host uses.
 const buildDir=await mkdtemp(join(tmpdir(),"pdf-reader-build-"));
-await build({entryPoints:["server/documents.ts","server/png.ts","shared/search.ts","server/paths.ts"],outdir:buildDir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"},logLevel:"warning"});
-const {openDocument,renderPage,searchDocument,documentOutline,pageText,pageSelection,shutdownReader}=await import(pathToFileURL(join(buildDir,"server/documents.cjs")).href);
+await build({entryPoints:["server/documents.ts","server/png.ts","shared/search.ts","server/paths.ts","server/pdfium-worker.ts"],outdir:buildDir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"},logLevel:"warning"});
+const {openDocument,renderPage,searchDocument,documentOutline,pageText,pageSelection,readerStats,shutdownReader}=await import(pathToFileURL(join(buildDir,"server/documents.cjs")).href);
+const {pdfiumWorkerMain}=await import(pathToFileURL(join(buildDir,"server/pdfium-worker.cjs")).href);
 const {findText}=await import(pathToFileURL(join(buildDir,"shared/search.cjs")).href);
 const {resolvePdf}=await import(pathToFileURL(join(buildDir,"server/paths.cjs")).href);
 const {encodeLosslessPng}=await import(pathToFileURL(join(buildDir,"server/png.cjs")).href);
@@ -262,5 +263,202 @@ test("search continues across batches",async()=>{
   let next=0,skip=0,total=0;
   while(next!==null){const r=await searchDocument(root,"long.pdf",doc.revision,next,"target",skip);total+=r.totalOnBatch;next=r.next;skip=r.nextSkip;}
   assert.equal(total,15);
+});
+test("page requests at the raster limit share one cached raster",async()=>{
+  const path="capped.pdf";
+  await writeFile(join(root,path),fixture(["Capped raster","Second page"]));
+  const {revision:rev}=await openDocument(root,path);
+  const first=await renderPage(root,path,rev,0,1920);
+  assert.deepEqual([first.width,first.height],[1864,2413]);
+  for(const width of [2048,2176,2200])assert.strictEqual(await renderPage(root,path,rev,0,width),first);
+  // Below the limit a request still gets the width it asked for.
+  const below=await renderPage(root,path,rev,0,1800);
+  assert.equal(below.width,1800);
+  assert.notStrictEqual(below,first);
+  // Rotations never share an entry. A quarter turn is wider, so 2200 is below its limit.
+  const flipped=await renderPage(root,path,rev,0,2200,2);
+  assert.notStrictEqual(flipped,first);
+  assert.notEqual(flipped.data,first.data);
+  assert.strictEqual(await renderPage(root,path,rev,0,2000,2),flipped);
+  assert.equal((await renderPage(root,path,rev,0,2200,1)).width,2200);
+  // A width not asked for before is served while another render is in flight.
+  let missDone=false;
+  const miss=renderPage(root,path,rev,1,1500).then(()=>{missDone=true;});
+  try{
+    assert.strictEqual(await renderPage(root,path,rev,0,2100),first);
+    assert.equal(missDone,false);
+  }finally{await miss;}
+  // The same holds when the page size comes from PDFium during the render rather than from open.
+  shutdownReader();
+  const cold=await renderPage(root,path,rev,0,2200);
+  assert.deepEqual([cold.width,cold.height],[1864,2413]);
+  assert.equal(cold.data,first.data);
+  assert.strictEqual(await renderPage(root,path,rev,0,1920),cold);
+  // A shared entry is still refused once the file changes, idle or busy.
+  await writeFile(join(root,path),fixture(["Changed"]));
+  await assert.rejects(renderPage(root,path,rev,0,2048),/changed/);
+  await writeFile(join(root,"capped-busy.pdf"),fixture(["Busy"]));
+  const other=await openDocument(root,"capped-busy.pdf");
+  await renderPage(root,"capped-busy.pdf",other.revision,0,400);
+  const busy=renderPage(root,"capped-busy.pdf",other.revision,0,1700);
+  try{await assert.rejects(renderPage(root,path,rev,0,2176),/changed/);}finally{await busy;}
+});
+function imageFixture(size){
+  const pixels=Buffer.alloc(size*size*3);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const at=(y*size+x)*3;pixels[at]=(x*7+y*3)%245;pixels[at+1]=(x*3+y*6)%245;pixels[at+2]=(x*9+y*2)%245;
+  }
+  const hex=pixels.toString("hex")+">";
+  const stream="q 200 0 0 200 0 0 cm /Im0 Do Q BT /F1 12 Tf 20 100 Td (Caption over image) Tj ET";
+  return makePdf(["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im0 5 0 R >> /Font << /F1 6 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    `<< /Type /XObject /Subtype /Image /Width ${size} /Height ${size} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ${hex.length} >>\nstream\n${hex}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]);
+}
+test("a kept page handle gives the same rasters and text as a fresh one",async()=>{
+  await writeFile(join(root,"kept-text.pdf"),fixture(["Kept handle phenotype 0123456789"]));
+  await writeFile(join(root,"kept-image.pdf"),imageFixture(300));
+  for(const path of ["kept-text.pdf","kept-image.pdf"]){
+    const {revision:rev,pages}=await openDocument(root,path);
+    const ratio=pages[0].height/pages[0].width;
+    const tile=(fullWidth,row,col)=>({fullWidth,fullHeight:Math.round(fullWidth*ratio),row,col});
+    // Small before large, across rotations, tiles and text: the order a reader produces.
+    const steps=[
+      ()=>renderPage(root,path,rev,0,300),
+      ()=>pageSelection(root,path,rev,0),
+      ()=>renderPage(root,path,rev,0,1500,0,tile(1500,0,0)),
+      ()=>renderPage(root,path,rev,0,1500,0,tile(1500,1,1)),
+      ()=>searchDocument(root,path,rev,0,"phenotype"),
+      ()=>renderPage(root,path,rev,0,900,1),
+      ()=>renderPage(root,path,rev,0,2400,2,tile(2400,1,0)),
+      ()=>pageText(root,path,rev,0),
+      ()=>renderPage(root,path,rev,0,640,3),
+    ];
+    // Reference: a new worker, and so a newly loaded page, for every step.
+    const fresh=[];
+    for(const step of steps){shutdownReader();fresh.push(await step());}
+    shutdownReader();
+    await openDocument(root,path);
+    const before=await readerStats();
+    const kept=[];
+    for(const step of steps)kept.push(await step());
+    const after=await readerStats();
+    assert.deepEqual(kept,fresh,path+" differs with a kept page handle");
+    assert.equal(after.pageLoads-before.pageLoads,1,path+" page loads");
+    assert.equal(after.textLoads-before.textLoads,1,path+" text page loads");
+    assert.equal(after.heldPage,true);
+    assert.equal(after.pageLoads-after.pageCloses,1);
+  }
+});
+test("kept page handles are released on page change and document switch",async()=>{
+  shutdownReader();
+  const path="kept-pages.pdf";
+  await writeFile(join(root,path),fixture(["Kept handle phenotype","Other page"]));
+  const {revision:rev}=await openDocument(root,path);
+  assert.deepEqual(await readerStats(),{pageLoads:0,pageCloses:0,textLoads:0,textCloses:0,heldPage:false,heldText:false});
+  await searchDocument(root,path,rev,0,"phenotype");
+  assert.deepEqual(await readerStats(),{pageLoads:2,pageCloses:1,textLoads:2,textCloses:1,heldPage:true,heldText:true});
+  await renderPage(root,path,rev,0,700);
+  assert.deepEqual(await readerStats(),{pageLoads:3,pageCloses:2,textLoads:2,textCloses:2,heldPage:true,heldText:false});
+  // Replacing the document closes its page first; nothing of it remains in the worker.
+  await writeFile(join(root,"kept-switch.pdf"),fixture(["Switch target"]));
+  const next=await openDocument(root,"kept-switch.pdf");
+  assert.deepEqual(await readerStats(),{pageLoads:3,pageCloses:3,textLoads:2,textCloses:2,heldPage:false,heldText:false});
+  // The new document's page is the one kept from here on.
+  await renderPage(root,"kept-switch.pdf",next.revision,0,500);
+  assert.deepEqual(await readerStats(),{pageLoads:4,pageCloses:3,textLoads:2,textCloses:2,heldPage:true,heldText:false});
+});
+test("the worker closes kept handles in order and never reuses them across documents or failures",async()=>{
+  const log=[],rendered=[],docs=new Set(),pages=new Map(),texts=new Map();
+  let next=1,fail,trapped=false;
+  const live=(map,handle,kind)=>{
+    if(trapped)throw new WebAssembly.RuntimeError("trapped again");
+    if(!map.has(handle))throw Error("stale "+kind+" handle "+handle);
+    return map.get(handle);
+  };
+  globalThis.__pdfGlideFake={HEAPU8:new Uint8Array(4096),FS:{},wasmExports:{malloc:()=>8,free(){}},
+    _FPDF_InitLibrary(){},_FPDF_GetLastError:()=>0,_FPDF_GetPageCount:()=>3,
+    _FPDF_LoadMemDocument(){const d=next++;docs.add(d);return d;},
+    _FPDF_CloseDocument(d){
+      if(!docs.has(d))throw Error("stale document "+d);
+      for(const page of pages.values())if(page.d===d)throw Error("document closed before its page");
+      docs.delete(d);log.push("closeDocument "+d);
+    },
+    _FPDF_LoadPage(d,i){
+      if(!docs.has(d))throw Error("stale document "+d);
+      if(i===9)return 0;
+      const p=next++;pages.set(p,{d,i});log.push(`loadPage ${d}/${i}`);return p;
+    },
+    _FPDF_ClosePage(p){
+      const page=live(pages,p,"page");
+      for(const owner of texts.values())if(owner===p)throw Error("page closed before its text page");
+      pages.delete(p);log.push(`closePage ${page.d}/${page.i}`);
+    },
+    _FPDFText_LoadPage(p){const page=live(pages,p,"page");const t=next++;texts.set(t,p);log.push(`loadText ${page.d}/${page.i}`);return t;},
+    _FPDFText_ClosePage(t){const page=pages.get(live(texts,t,"text"));texts.delete(t);log.push(`closeText ${page.d}/${page.i}`);},
+    _FPDFText_CountChars(t){live(texts,t,"text");return 0;},
+    _FPDFBitmap_CreateEx:()=>1,_FPDFBitmap_FillRect(){},_FPDFBitmap_Destroy(){},
+    _FPDF_RenderPageBitmap(bitmap,p){
+      const page=live(pages,p,"page");
+      rendered.push(`${page.d}/${page.i}`);
+      if(fail){const error=fail;fail=undefined;if(error instanceof WebAssembly.RuntimeError)trapped=true;throw error;}
+    },
+  };
+  const waiting=new Map();
+  let deliver,id=0;
+  const port={on(_,handler){deliver=handler;},postMessage(response){waiting.get(response.id)(response);waiting.delete(response.id);}};
+  try{
+    pdfiumWorkerMain(port,{glue:"async()=>globalThis.__pdfGlideFake",importMeta:"a",defineProperty:"b",wasm:{}},()=>({mimeType:"image/png",length:1,data:"x"}));
+    const call=request=>new Promise(resolve=>{waiting.set(++id,resolve);deliver({id,request});});
+    const ok=async request=>{const response=await call(request);assert.equal(response.ok,true,JSON.stringify(response));return response.value;};
+    const render=(key,index)=>({op:"render",key,index,width:4,height:4,maxBytes:1000});
+    const since=()=>log.splice(0);
+    await ok({op:"open",key:"a",bytes:new Uint8Array(8)});
+    await ok({op:"open",key:"b",bytes:new Uint8Array(8)});
+    await ok(render("a",0));await ok(render("a",0));
+    assert.deepEqual(since(),["loadPage 1/0"]);
+    // The same page index of another document is a different page.
+    await ok(render("b",0));
+    assert.deepEqual(since(),["closePage 1/0","loadPage 2/0"]);
+    assert.deepEqual(rendered,["1/0","1/0","2/0"]);
+    await ok({op:"text",key:"b",index:0});await ok({op:"boxes",key:"b",index:0,ranges:[]});
+    await ok({op:"selection",key:"b",index:0});await ok(render("b",0));
+    assert.deepEqual(since(),["loadText 2/0"]);
+    await ok(render("b",1));
+    assert.deepEqual(since(),["closeText 2/0","closePage 2/0","loadPage 2/1"]);
+    // A failed call releases the page it used, and the next call loads it again.
+    await ok({op:"text",key:"b",index:1});
+    fail=Error("boom");
+    assert.deepEqual(await call(render("b",1)),{id,ok:false,failure:{kind:"error",message:"boom"}});
+    assert.deepEqual(since(),["loadText 2/1","closeText 2/1","closePage 2/1"]);
+    assert.deepEqual(await ok({op:"stats"}),{pageLoads:3,pageCloses:3,textLoads:2,textCloses:2,heldPage:false,heldText:false});
+    await ok(render("b",1));await ok({op:"text",key:"b",index:1});
+    assert.deepEqual(since(),["loadPage 2/1","loadText 2/1"]);
+    // A page that cannot be loaded leaves nothing held, and the document keeps working.
+    assert.deepEqual((await call(render("b",9))).failure,{kind:"error",message:"Page 10 could not be loaded"});
+    assert.deepEqual(since(),["closeText 2/1","closePage 2/1"]);
+    assert.equal((await ok({op:"stats"})).heldPage,false);
+    await ok(render("b",1));await ok({op:"text",key:"b",index:1});
+    assert.deepEqual(since(),["loadPage 2/1","loadText 2/1"]);
+    // Closing a document closes its text page, then its page, then the document.
+    await ok({op:"close",key:"b"});
+    assert.deepEqual(since(),["closeText 2/1","closePage 2/1","closeDocument 2"]);
+    assert.deepEqual((await call(render("b",1))).failure,{kind:"missing"});
+    // Closing a document that does not own the kept page leaves that page alone.
+    const other=next;
+    await ok({op:"open",key:"c",bytes:new Uint8Array(8)});
+    await ok(render("a",2));await ok({op:"close",key:"c"});await ok(render("a",2));
+    await ok({op:"close",key:"a"});
+    assert.deepEqual(since(),["loadPage 1/2","closeDocument "+other,"closePage 1/2","closeDocument 1"]);
+    const stats=await ok({op:"stats"});
+    assert.deepEqual([stats.pageLoads-stats.pageCloses,stats.textLoads-stats.textCloses,stats.heldPage,stats.heldText],[0,0,false,false]);
+    assert.deepEqual([docs.size,pages.size,texts.size],[0,0,0]);
+    // A trap is reported as itself even though the module can no longer close the page.
+    await ok({op:"open",key:"d",bytes:new Uint8Array(8)});
+    await ok(render("d",0));
+    fail=new WebAssembly.RuntimeError("unreachable");
+    assert.deepEqual((await call(render("d",0))).failure,{kind:"fatal",message:"unreachable"});
+  }finally{delete globalThis.__pdfGlideFake;}
 });
 test.after(async()=>{shutdownReader();await rm(root,{recursive:true,force:true});await rm(outside,{recursive:true,force:true});await rm(buildDir,{recursive:true,force:true});});
