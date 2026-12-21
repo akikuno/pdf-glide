@@ -104,6 +104,54 @@ try {
     }
     console.log("Japanese selection, shortcut, reverse drag, zoom and rotation passed");
     await ctx.close();
+    for(const android of [false,true]){
+      const mobile=await browser.newContext({hasTouch:true,isMobile:true,deviceScaleFactor:2,
+        viewport:android?{width:820,height:1180}:{width:390,height:844},permissions:["clipboard-read","clipboard-write"]});
+      const p=await mobile.newPage();
+      p.setDefaultTimeout(4000);
+      p.on("pageerror",e=>console.error(e.message));
+      const cdp=await mobile.newCDPSession(p);
+      await p.goto(url+(android?"?android=1":""));
+      const target=p.getByLabel("Select PDF text").first();
+      await target.waitFor();
+      async function tap(s,hold=false){
+        const rect=await target.boundingBox();
+        const i=chars.indexOf(s)*5;
+        const x=rect.x+rect.width*(glyphs[i+1]+glyphs[i+3])/200000;
+        const y=rect.y+rect.height*(glyphs[i+2]+glyphs[i+4])/200000;
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
+        if(hold)await p.waitForTimeout(560);
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      }
+      const action=name=>p.getByRole("button",{name,exact:true});
+      await tap("列",true);
+      await p.getByText("Tap last character").waitFor();
+      await tap("合");
+      await action("Highlight selection").waitFor();
+      await p.evaluate(()=>navigator.clipboard.writeText(""));
+      await action("Copy selected text").tap();
+      await p.getByText("Copied",{exact:true}).waitFor();
+      assert.equal((await p.evaluate(()=>navigator.clipboard.readText())).replace(/\r/g,""),"列の確認\nPCRを合");
+      await action("Highlight selection").tap();
+      const mark=p.getByTestId("pdf-highlight").first();
+      await mark.waitFor();
+      const saved=await p.evaluate(()=>window.readingState.annotations);
+      assert.deepEqual(saved.marks,[{page:0,lo:chars.indexOf("列"),hi:chars.indexOf("合")}]);
+      // Simulate Paseo restoring the tab. Only character indices should persist.
+      await p.addInitScript(state=>{window.restoredTab=state;},{annotations:saved});
+      await p.reload();
+      await mark.waitFor();
+      await action("Enter full screen").tap();
+      await action("Exit full screen").waitFor();
+      await p.waitForTimeout(300);
+      await mark.waitFor();
+      await tap("確");
+      await action("Remove highlight").tap();
+      await mark.waitFor({state:"detached"});
+      assert.equal(await p.evaluate(()=>window.readingState.annotations.marks.length),0);
+      console.log("Touch copy and highlight passed",android);
+      await mobile.close();
+    }
     await writeFile(join(dir,"fixture.pdf"),pdf);
   }
   const pageLabel=(page,n)=>page.getByLabel("PDF page "+n,{exact:true}).first();

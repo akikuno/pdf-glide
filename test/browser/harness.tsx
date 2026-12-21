@@ -6,7 +6,7 @@ import { PdfReader as Baseline } from "../../client/.reader-baseline";
 const queryClient=new QueryClient({defaultOptions:{queries:{retry:false}}});
 const colors={surface0:"#15171a",surface1:"#202327",border:"#454b53",foreground:"#f5f7fa",foregroundMuted:"#aab1bc",accent:"#426ed6",accentForeground:"#fff",statusDanger:"#ef7171"};
 const file={path:"fixture.pdf",watch:()=>()=>{}};
-const tab={state:undefined,setState:(state:unknown)=>{(window as any).readingState=state;}};
+const tab={state:(window as any).restoredTab,setState:(state:unknown)=>{(window as any).readingState=state;}};
 const Reader=location.search.includes("baseline=1")?Baseline:PdfReader;
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>

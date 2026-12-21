@@ -1,7 +1,7 @@
-﻿import {useEffect,useMemo,useRef,useState} from "react";
-import {View,Text,Pressable} from "react-native";
+﻿import {useEffect,useMemo,useRef} from "react";
+import {View,Platform,type GestureResponderEvent} from "react-native";
 import {useRpc} from "@getpaseo/plugin/client";
-import {copyText} from "@getpaseo/plugin/client/ui";
+import {useSelection,type Mark} from "./highlights";
 import {useQuery} from "@tanstack/react-query";
 import {selectionRpc} from "../shared/rpc";
 import {bindSelection} from "./web";
@@ -14,11 +14,13 @@ export function SelectionLayer(props:Props){
     queryFn:()=>fetch({...source,page:index}),staleTime:Infinity,gcTime:15000,retry:false});
   return q.data?.glyphs.length?<Overlay {...props} glyphs={q.data.glyphs}/>:null;
 }
-function Overlay({width,height,rotation,glyphs}:Props&{glyphs:number[]}){
+function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[]}){
   const node=useRef<View>(null);
-  const text=useRef("");
-  const [status,setStatus]=useState("Copy");
-  const [range,setRange]=useState<{lo:number;hi:number;done:boolean}|null>(null);
+  const {marks,selected,select,copy}=useSelection();
+  const range=selected?.page===page?selected:null;
+  const pageMarks=useMemo(()=>marks.filter(m=>m.page===page),[marks,page]);
+  const latest=useRef({range,copy});
+  latest.current={range,copy};
   const chars=useMemo(()=>{
     const result=[];
     for(let i=0;i<glyphs.length;i+=5){
@@ -28,48 +30,94 @@ function Overlay({width,height,rotation,glyphs}:Props&{glyphs:number[]}){
     }
     return result;
   },[glyphs,width,height,rotation]);
-  function copy(){
-    if(text.current)void copyText(text.current).then(()=>setStatus("Copied"),()=>setStatus("Retry copy"));
+  function nearest(x:number,y:number,start=true){
+    let best=start?144:Infinity,index=-1;
+    for(let i=0;i<chars.length;i++){
+      const c=chars[i];
+      if(c.r<=c.l||c.b<=c.t)continue;
+      const dx=Math.max(c.l-x,0,x-c.r),dy=Math.max(c.t-y,0,y-c.b);
+      const d=dx*dx+dy*dy;
+      if(d<best){best=d;index=i;if(!d)break;}
+    }
+    return index;
   }
-  useEffect(()=>{
-    setRange(null);
-    return bindSelection(node.current,(x,y,start)=>{
-      x*=width;y*=height;
-      let best=start?100:Infinity,index=-1;
-      for(let i=0;i<chars.length;i++){
-        const c=chars[i];
-        if(c.r<=c.l||c.b<=c.t)continue;
-        const dx=Math.max(c.l-x,0,x-c.r),dy=Math.max(c.t-y,0,y-c.b);
-        const d=dx*dx+dy*dy;
-        if(d<best){best=d;index=i;if(!d)break;}
-      }
-      return index;
-    },(a,b,done)=>{
-      const lo=Math.min(a,b),hi=Math.max(a,b);
-      text.current=done&&lo>=0?chars.slice(lo,hi+1).map(c=>c.s).join("").replace(/\r\n?/g,"\n"):"";
-      setStatus("Copy");
-      setRange(lo<0?null:{lo,hi,done});
-    },copy);
-  },[chars,width,height]);
-  // Merge adjacent glyphs into strips, including spaces between words.
-  const strips:{l:number;t:number;r:number;b:number}[]=[];
-  if(range)for(let i=range.lo;i<=range.hi;i++){
-    const {l,t,r,b}=chars[i];
-    if(r<=l||b<=t)continue;
-    const prev=strips.at(-1);
-    if(prev&&Math.min(prev.b,b)>Math.max(prev.t,t)&&Math.max(l-prev.r,prev.l-r)<12){
-      prev.l=Math.min(prev.l,l);prev.t=Math.min(prev.t,t);prev.r=Math.max(prev.r,r);prev.b=Math.max(prev.b,b);
-    }else strips.push({l,t,r,b});
+  function choose(a:number,b:number,pending=false,dragging=false){
+    const lo=Math.min(a,b),hi=Math.max(a,b);
+    if(lo<0){select(null);return;}
+    const text=dragging?"":chars.slice(lo,hi+1).map(c=>c.s).join("").replace(/\r\n?/g,"\n");
+    select({page,lo,hi,text,pending,dragging});
   }
-  const last=strips.at(-1);
-  // React Native Web accepts the CSS text cursor, absent from native ViewStyle.
-  const surfaceStyle={width,height,cursor:"text",userSelect:"none"} as const;
+  function marked(i:number){
+    return pageMarks.find(m=>i>=m.lo&&i<=m.hi);
+  }
+  useEffect(()=>bindSelection(node.current,(x,y,start)=>nearest(x*width,y*height,start),
+    (a,b,done)=>{
+      const hit=done&&a===b?marked(a):undefined;
+      if(hit)choose(hit.lo,hit.hi);
+      else choose(a,b,false,!done);
+    },()=>latest.current.range&&latest.current.copy()),[chars,pageMarks,select,width,height]);
+
+  // Observe touches without taking the scroll or pinch responder. A second finger
+  // or movement cancels the timer; the end point can be tapped after scrolling.
+  const touch=useRef<{x:number;y:number;timer:ReturnType<typeof setTimeout>;held:boolean}|null>(null);
+  function cancel(){
+    if(touch.current)clearTimeout(touch.current.timer);
+    touch.current=null;
+  }
+  useEffect(()=>cancel,[chars]);
+  function at(x:number,y:number,held:boolean){
+    node.current?.measureInWindow((left,top)=>{
+      if(!node.current)return;
+      const i=nearest(x-left,y-top);
+      const current=latest.current.range;
+      const hit=marked(i);
+      if(i<0)select(null);
+      else if(held)choose(i,i,true);
+      else if(current?.pending)choose(current.lo,i);
+      else if(hit)choose(hit.lo,hit.hi);
+      else select(null);
+    });
+  }
+  function start(e:GestureResponderEvent){
+    cancel();
+    const points=e.nativeEvent.touches;
+    if(points.length!==1)return;
+    const {pageX:x,pageY:y}=points[0];
+    touch.current={x,y,held:false,timer:setTimeout(()=>{
+      if(!touch.current)return;
+      touch.current.held=true;
+      at(x,y,true);
+    },420)};
+  }
+  function move(e:GestureResponderEvent){
+    const t=touch.current,points=e.nativeEvent.touches;
+    if(t&&(points.length!==1||Math.hypot(points[0].pageX-t.x,points[0].pageY-t.y)>9))cancel();
+  }
+  function end(e:GestureResponderEvent){
+    const t=touch.current;
+    cancel();
+    if(t&&!t.held&&e.nativeEvent.touches.length===0)at(t.x,t.y,false);
+  }
+  // Merge adjacent glyphs on each line and redraw from indices after rotation.
+  function strips(m:Mark){
+    const rows:{l:number;t:number;r:number;b:number}[]=[];
+    for(let i=m.lo;i<=m.hi&&i<chars.length;i++){
+      const {l,t,r,b}=chars[i];
+      if(r<=l||b<=t)continue;
+      const prev=rows.at(-1);
+      if(prev&&Math.min(prev.b,b)>Math.max(prev.t,t)&&Math.max(l-prev.r,prev.l-r)<12){
+        prev.l=Math.min(prev.l,l);prev.t=Math.min(prev.t,t);prev.r=Math.max(prev.r,r);prev.b=Math.max(prev.b,b);
+      }else rows.push({l,t,r,b});
+    }
+    return rows;
+  }
+  const yellow=useMemo(()=>pageMarks.flatMap(strips),[pageMarks,chars]);
+  const surfaceStyle={width,height,...(Platform.OS==="web"?{cursor:"text",userSelect:"none",WebkitTouchCallout:"none"}:{})};
   return <View style={{position:"absolute",top:0,left:0,width,height}}>
-    <View ref={node} tabIndex={-1} accessibilityLabel="Select PDF text" style={surfaceStyle as unknown as import("react-native").ViewStyle}/>
-    {strips.map((s,i)=><View key={i} pointerEvents="none" style={{position:"absolute",left:s.l,top:s.t,width:s.r-s.l,height:s.b-s.t,backgroundColor:"rgba(39,136,255,0.34)"}}/>)}
-    {range?.done&&last&&<Pressable accessibilityRole="button" accessibilityLabel="Copy selected text" onPress={copy}
-      style={{position:"absolute",left:Math.max(0,Math.min(last.r-24,width-106)),top:last.b+44<height?last.b+5:Math.max(0,last.t-42),paddingHorizontal:14,paddingVertical:9,borderRadius:7,backgroundColor:"#1956ab"}}>
-      <Text style={{color:"white",fontWeight:"600"}}>{status}</Text>
-    </Pressable>}
+    <View ref={node} collapsable={false} tabIndex={-1} accessibilityLabel="Select PDF text"
+      onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={cancel}
+      style={surfaceStyle as import("react-native").ViewStyle}/>
+    {yellow.map((s,i)=><View key={"m"+i} testID="pdf-highlight" pointerEvents="none" style={{position:"absolute",left:s.l,top:s.t,width:s.r-s.l,height:s.b-s.t,backgroundColor:"rgba(255,207,24,0.46)"}}/>)}
+    {range&&strips(range).map((s,i)=><View key={i} pointerEvents="none" style={{position:"absolute",left:s.l,top:s.t,width:s.r-s.l,height:s.b-s.t,backgroundColor:"rgba(39,136,255,0.34)"}}/>)}
   </View>;
 }

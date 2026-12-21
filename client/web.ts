@@ -4,7 +4,6 @@ type Pointer={pointerType:string;pointerId:number;button:number;clientX:number;c
 type Key={key:string;ctrlKey:boolean;metaKey:boolean;preventDefault():void;stopPropagation():void};
 interface Surface {
   getBoundingClientRect():{left:number;top:number;width:number;height:number};
-  parentElement?:{contains(target:unknown):boolean};
   focus(options:{preventScroll:boolean}):void;
   setPointerCapture(id:number):void;
   addEventListener(name:string,fn:(event:any)=>void):void;
@@ -36,7 +35,7 @@ export function bindSelection(node:unknown, nearest:(x:number,y:number,start:boo
   function move(e:Pointer){
     if(e.pointerId!==id)return;
     const i=point(e);
-    if(i>=0){end=i;select(anchor,end,false);}
+    if(i>=0&&i!==end){end=i;select(anchor,end,false);}
   }
   function up(e:Pointer){
     if(e.pointerId!==id)return;
@@ -49,7 +48,7 @@ export function bindSelection(node:unknown, nearest:(x:number,y:number,start:boo
       e.preventDefault();e.stopPropagation();copy();
     }
   }
-  const listeners={pointerdown:down,pointermove:move,pointerup:up,pointercancel:clear,keydown:key,blur:(e:{relatedTarget:unknown})=>{if(!el.parentElement?.contains(e.relatedTarget))clear();}};
+  const listeners={pointerdown:down,pointermove:move,pointerup:up,pointercancel:(e:Pointer)=>{if(id===e.pointerId)clear();},keydown:key,contextmenu:(e:Pointer)=>e.preventDefault()};
   for(const [name,fn] of Object.entries(listeners))el.addEventListener(name,fn);
   return ()=>{for(const [name,fn] of Object.entries(listeners))el.removeEventListener(name,fn);};
 }

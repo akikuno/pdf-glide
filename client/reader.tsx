@@ -1,3 +1,4 @@
+import { HighlightProvider, readAnnotations, type Annotations, type Mark } from "./highlights";
 import { PinchViewport } from "./pinch";
 import { bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
@@ -13,13 +14,13 @@ type Dimensions = {width:number;height:number};
 type Source = {workspaceId:string;path:string;revision:string};
 const LABEL_HEIGHT=24, PAGE_GAP=10;
 const EMPTY_HITS:Hit[]=[];
-type ReadingPosition={page:number;selected:number;fraction:number;zoom:number;fit:"width"|"page";rotation:number;x:number};
+type ReadingPosition={annotations?:Annotations;page:number;selected:number;fraction:number;zoom:number;fit:"width"|"page";rotation:number;x:number};
 const positions=new Map<string,ReadingPosition>();
 let openSequence = 0;
 function readPosition(value:unknown):ReadingPosition {
   const p=value as Partial<ReadingPosition>|null;
   const number=(n:unknown,min:number,max:number,fallback:number)=>typeof n==="number"&&Number.isFinite(n)?Math.min(max,Math.max(min,n)):fallback;
-  return {page:Math.floor(number(p?.page,0,2999,0)),selected:Math.floor(number(p?.selected??p?.page,0,2999,0)),fraction:number(p?.fraction,0,1,0),zoom:number(p?.zoom,1,2.5,1),fit:p?.fit==="page"?"page":"width",rotation:Math.floor(number(p?.rotation,0,3,0)),x:number(p?.x,0,5000,0)};
+  return {annotations:readAnnotations(p?.annotations),page:Math.floor(number(p?.page,0,2999,0)),selected:Math.floor(number(p?.selected??p?.page,0,2999,0)),fraction:number(p?.fraction,0,1,0),zoom:number(p?.zoom,1,2.5,1),fit:p?.fit==="page"?"page":"width",rotation:Math.floor(number(p?.rotation,0,3,0)),x:number(p?.x,0,5000,0)};
 }
 function rotateBox(b:{x:number;y:number;width:number;height:number},r:number){
   if(r===1)return {x:1-b.y-b.height,y:b.x,width:b.height,height:b.width};
@@ -43,14 +44,16 @@ function Message({text,c,retry}:{text:string;c:Colors;retry?:()=>void}){
 export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
   const [refresh,setRefresh]=useState(()=>++openSequence);
   const id=workspaceId+"\0"+file.path;
-  const last=useRef(positions.get(id)??readPosition(tab?.state));
+  const last=useRef<ReadingPosition>(useMemo(()=>positions.get(id)??readPosition(tab?.state),[id]));
   const tabRef=useRef(tab);tabRef.current=tab;
   const persistTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const remember=useCallback((p:ReadingPosition)=>{
-    last.current=p;positions.delete(id);positions.set(id,p);
+    last.current={...p,annotations:p.annotations??last.current.annotations};
+    positions.delete(id);positions.set(id,last.current);
     if(positions.size>80)positions.delete(positions.keys().next().value!);
     clearTimeout(persistTimer.current);
-    persistTimer.current=setTimeout(()=>{try{tabRef.current?.setState(p);}catch{}},450);
+    const persist=()=>{try{tabRef.current?.setState(last.current);}catch{}};
+    if(p.annotations)persist();else persistTimer.current=setTimeout(persist,450);
   },[id]);
   useEffect(()=>()=>{clearTimeout(persistTimer.current);},[]);
   const open=useRpc(openRpc);
@@ -86,7 +89,7 @@ const Page=memo(function Page({index,source,width,height,viewport,boxes,active,c
     {imageSource?<Image accessibilityLabel={`PDF page ${index+1}`} source={imageSource} style={{width,height}} resizeMode="stretch"/>:
      q.error?<Message c={{...c,foreground:"#182230"} as Colors} text={formatError(q.error)} retry={()=>void q.refetch()}/>:
      <View style={{flex:1,alignItems:"center",justifyContent:"center"}}><ActivityIndicator color="#52687d"/></View>}
-    {Platform.OS==="web"&&enabled&&q.data&&<SelectionLayer source={source} index={index} width={width} height={height} rotation={rotation}/> }
+    {enabled&&q.data&&<SelectionLayer source={source} index={index} width={width} height={height} rotation={rotation}/> }
     {q.data&&boxes.map(hit=>hit.boxes.map((box,i)=>{const b=rotateBox(box,rotation);return <View key={hit.start+":"+i} pointerEvents="none" style={{position:"absolute",left:b.x*width,top:b.y*height,width:Math.max(2,b.width*width),height:Math.max(2,b.height*height),backgroundColor:active?.page===index&&active.start===hit.start?"rgba(255,153,38,0.52)":"rgba(255,225,38,0.40)",borderWidth:active?.page===index&&active.start===hit.start?1:0,borderColor:"#dc6900"}}/>;}))}
   </View>;
   return <View style={{height:height+LABEL_HEIGHT+PAGE_GAP,width:viewport,alignItems:"center",paddingBottom:PAGE_GAP}}>
@@ -161,6 +164,7 @@ const Thumbnail=memo(function Thumbnail({source,index,page,c,go}:{source:Source;
 });
 function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:Source;pages:Dimensions[];initial:ReadingPosition;remember:(p:ReadingPosition)=>void;reload:()=>void}){
   const saved=useRef({...initial,page:Math.min(pages.length-1,initial.page),selected:Math.min(pages.length-1,initial.selected)}).current;
+  const [marks,setMarks]=useState<Mark[]>(()=>saved.annotations?.revision===source.revision?saved.annotations.marks:[]);
   const fraction=useRef(saved.fraction);
   const restored=useRef(false);
   // Only one reader state and one page list exist. The list is re-mounted when
@@ -441,6 +445,11 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
       </View>}
     </View>
     <View ref={wheelSurface} style={{flex:1,minHeight:0}} onLayout={e=>{if(surfaceRef.current===surface)setReadingHeight(Math.floor(e.nativeEvent.layout.height));}}>
+      <HighlightProvider marks={marks} save={next=>{
+        setMarks(next);
+        remember({page:top,selected:current,fraction:fraction.current,...positionRef.current,
+          annotations:{revision:source.revision,marks:next}});
+      }}>
       {viewport>0&&readingHeight>0&&<PinchViewport width={viewport} height={readingHeight} zoom={zoom} commit={commitPinch}>
       <ScrollView ref={horizontal} horizontal nestedScrollEnabled style={{flex:1}} contentContainerStyle={{height:readingHeight}}
         showsHorizontalScrollIndicator={false} scrollEventThrottle={32} onScroll={e=>{if(surfaceRef.current===surface&&restored.current)setHorizontalOffset(e.nativeEvent.contentOffset.x);}}>
@@ -452,6 +461,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
               enabled={!panel&&!flinging&&(item===current||(item>=top&&item<=bottom)||(prefetch!==null&&item>=prefetch.first&&item<=prefetch.last&&item>=top-1&&item<=bottom+1))}/>}/>
         </View>
       </ScrollView></PinchViewport>}
+      </HighlightProvider>
       {panel&&<View style={{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:c.surface0}}>
         <View style={{padding:8,borderBottomWidth:1,borderColor:c.border,flexDirection:"row",alignItems:"center",gap:8}}>
           <Text style={{flex:1,fontSize:16,fontWeight:"600",color:c.foreground}}>{panel==="contents"?"Contents":panel==="text"?`Page ${current+1} text`:"Page thumbnails"}</Text>
