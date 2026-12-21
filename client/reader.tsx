@@ -1,3 +1,4 @@
+import { bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
 import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { FlatList, ScrollView, copyText } from "@getpaseo/plugin/client/ui";
@@ -181,6 +182,13 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   const [prefetch,setPrefetch]=useState<{first:number;last:number}|null>(null);
   const [viewport,setViewport]=useState(0);
   const [zoom,setZoom]=useState(saved.zoom);
+  const detachWheel=useRef<(() => void)|undefined>(undefined);
+  const wheelSurface=useCallback((node:View|null)=>{
+    detachWheel.current?.();
+    detachWheel.current=node&&!panel?bindWheelZoom(node,direction=>{
+      setZoom(value=>Math.max(10,Math.min(25,Math.round(value*10)+direction))/10);
+    }):undefined;
+  },[panel]);
   const [current,setCurrent]=useState(saved.selected);
   const [jump,setJump]=useState("");
   const [draft,setDraft]=useState("");
@@ -406,7 +414,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
         {!!hits.length&&<Text numberOfLines={2} style={{color:c.foreground,fontSize:12}}>Page {hits[active]?.page+1}: {hits[active]?.snippet}</Text>}
       </View>}
     </View>
-    <View style={{flex:1,minHeight:0}} onLayout={e=>{if(surfaceRef.current===surface)setReadingHeight(Math.floor(e.nativeEvent.layout.height));}}>
+    <View ref={wheelSurface} style={{flex:1,minHeight:0}} onLayout={e=>{if(surfaceRef.current===surface)setReadingHeight(Math.floor(e.nativeEvent.layout.height));}}>
       {viewport>0&&readingHeight>0&&<ScrollView ref={horizontal} horizontal nestedScrollEnabled style={{flex:1}} contentContainerStyle={{height:readingHeight}}
         showsHorizontalScrollIndicator={false} scrollEventThrottle={32} onScroll={e=>{if(surfaceRef.current===surface&&restored.current)setHorizontalOffset(e.nativeEvent.contentOffset.x);}}>
         <View style={{width:contentWidth,height:readingHeight,flexShrink:0}}>

@@ -112,6 +112,49 @@ try {
     await pageLabel(page,n).waitFor({state:"visible",timeout:15000});
     await page.getByText(n+" / 12",{exact:true}).waitFor({state:"visible",timeout:15000});
   };
+  if(engine===chromium){
+    const page=await browser.newPage({viewport:{width:1200,height:900}});
+    page.setDefaultTimeout(6000);
+    await page.goto(url);
+    await checkPage(page,1);
+    const layer=page.getByLabel("Select PDF text").first();
+    const show=label=>page.getByText(label,{exact:true}).waitFor();
+    async function roll(deltaY){
+      const {x,y}=await layer.boundingBox();
+      await page.mouse.move(x+100,y+100);
+      await page.keyboard.down("Control");
+      await page.mouse.wheel(0,deltaY);
+      await page.keyboard.up("Control");
+    }
+    await layer.waitFor();
+    await roll(-120);await show("110%");
+    await roll(120);await show("Fit width");
+    const send=(locator,ctrlKey,deltaY)=>locator.evaluate((el,[ctrlKey,deltaY])=>
+      el.dispatchEvent(new WheelEvent("wheel",{ctrlKey,deltaY,bubbles:true,cancelable:true})),[ctrlKey,deltaY]);
+    assert.equal(await send(layer,true,100),false);
+    assert.equal(await send(layer,false,-100),true);
+    assert.equal(await send(button(page,"Zoom in"),true,-100),true);
+    await show("Fit width");
+    await button(page,"Enter full screen").click();
+    await button(page,"Exit full screen").waitFor();
+    await layer.waitFor();
+    await roll(-120);await show("110%");
+    await layer.evaluate(el=>{
+      for(let i=0;i<18;i++)el.dispatchEvent(new WheelEvent("wheel",{ctrlKey:true,deltaY:-100,bubbles:true,cancelable:true}));
+    });
+    await show("250%");
+    await roll(120);await show("240%");
+    await button(page,"Exit full screen").click();
+    await button(page,"Enter full screen").waitFor();
+    await layer.waitFor();
+    await roll(120);await show("230%");
+    const before=await layer.boundingBox();
+    await page.mouse.wheel(0,140);
+    await page.waitForFunction(y=>document.querySelector('[aria-label="Select PDF text"]').getBoundingClientRect().y<y,before.y);
+    await show("230%");
+    await page.close();
+    console.log("Ctrl+wheel passed: normal, full screen, limits, toolbar, plain scroll");
+  }
   const checkCompactToggle=async(page,name,container)=>{
     const mode=await button(page,name).boundingBox();
     const more=await button(page,"More PDF tools").boundingBox();

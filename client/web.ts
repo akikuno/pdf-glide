@@ -53,3 +53,26 @@ export function bindSelection(node:unknown, nearest:(x:number,y:number,start:boo
   for(const [name,fn] of Object.entries(listeners))el.addEventListener(name,fn);
   return ()=>{for(const [name,fn] of Object.entries(listeners))el.removeEventListener(name,fn);};
 }
+
+type WheelInput={
+  ctrlKey:boolean;deltaY:number;
+  preventDefault():void;stopPropagation():void;
+};
+interface WheelSurface {
+  addEventListener(name:"wheel",handler:(event:WheelInput)=>void,options:{passive:false;capture:true}):void;
+  removeEventListener(name:"wheel",handler:(event:WheelInput)=>void,capture:boolean):void;
+}
+
+// Capture on the reader, before nested scroll views. Never zoom the host at the limits.
+export function bindWheelZoom(node:unknown,step:(direction:1|-1)=>void){
+  const el=node as WheelSurface;
+  if(Platform.OS!=="web"||!el?.addEventListener)return;
+  function wheel(e:WheelInput){
+    if(!e.ctrlKey||!e.deltaY)return;
+    e.preventDefault();
+    e.stopPropagation();
+    step(e.deltaY<0?1:-1);
+  }
+  el.addEventListener("wheel",wheel,{passive:false,capture:true});
+  return ()=>el.removeEventListener("wheel",wheel,true);
+}
