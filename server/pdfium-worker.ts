@@ -19,6 +19,7 @@ export type PdfiumRequest =
   | { op: "sizes"; key: string; count: number }
   | { op: "render"; key: string; index: number; width: number; height: number; rotation?: number; maxBytes:number }
   | { op: "outline"; key: string }
+  | { op: "selection"; key:string; index:number }
   | { op: "text"; key: string; index: number }
   | { op: "boxes"; key: string; index: number; ranges: [start: number, count: number][] };
 
@@ -29,6 +30,7 @@ export interface PdfiumResults {
   sizes: { width: number; height: number }[];
   render: { raw: Uint8Array } | ReturnType<typeof import("./encode").encodeRaster>;
   outline: { title: string; page: number | null; depth: number }[];
+  selection: { glyphs:number[] };
   text: { text: string };
   boxes: { boxes: SearchBox[][] };
 }
@@ -235,6 +237,38 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit, enco
 
   // PDFium merges a range's characters into one rectangle per line, in PDF user space with the
   // origin at the bottom left. Boxes are normalized to the page with a top-left origin.
+  // Flat records: Unicode scalar and left/top/right/bottom in 1/100000 page units.
+  // Keep whitespace without ink in reading order. Bound the RPC on pathological pages.
+  function selection(module: Module,key:string,index:number) {
+    return withPage(module,key,index,page=>withTextPage(module,page,tp=>{
+      const count=module._FPDFText_CountChars(tp);
+      const glyphs:number[]=[];
+      if(count<=0 || count>30000)return {glyphs};
+      const p=module.wasmExports.malloc(32);
+      if(!p)throw Error("Cannot allocate character bounds");
+      const extent=100000;
+      function device(x:number,y:number){
+        if(!module._FPDF_PageToDevice(page,0,0,extent,extent,0,x,y,p,p+4))return [0,0];
+        const [a,b]=new Int32Array(module.HEAPU8.buffer,p,2);
+        return [a,b].map(n=>Math.min(extent,Math.max(0,n)));
+      }
+      try {
+        for(let i=0;i<count;i++){
+          const u=module._FPDFText_GetUnicode(tp,i);
+          if(!u||u>0x10ffff)continue;
+          if(u===10||u===13||!module._FPDFText_GetCharBox(tp,i,p,p+8,p+16,p+24)){
+            glyphs.push(u,0,0,0,0);
+            continue;
+          }
+          const [l,r,b,t]=new Float64Array(module.HEAPU8.buffer,p,4);
+          const [x,y]=device(l,t),[xx,yy]=device(r,b);
+          glyphs.push(u,Math.min(x,xx),Math.min(y,yy),Math.max(x,xx),Math.max(y,yy));
+        }
+        return {glyphs};
+      }finally{module.wasmExports.free(p);}
+    }));
+  }
+
   function boxes(module: Module, key: string, index: number, ranges: [number, number][]) {
     const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
     return withPage(module, key, index, (page) => {
@@ -346,6 +380,8 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit, enco
         return { value: outline(module, request.key) };
       case "text":
         return { value: text(module, request.key, request.index) };
+      case "selection":
+        return { value: selection(module,request.key,request.index) };
       case "boxes":
         return { value: boxes(module, request.key, request.index, request.ranges) };
     }

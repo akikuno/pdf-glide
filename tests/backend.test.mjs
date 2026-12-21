@@ -10,7 +10,7 @@ import { build } from "esbuild";
 // Exercise the same bundled worker arrangement the Paseo host uses.
 const buildDir=await mkdtemp(join(tmpdir(),"pdf-reader-build-"));
 await build({entryPoints:["server/documents.ts","server/png.ts","shared/search.ts","server/paths.ts"],outdir:buildDir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"},logLevel:"warning"});
-const {openDocument,renderPage,searchDocument,documentOutline,pageText,shutdownReader}=await import(pathToFileURL(join(buildDir,"server/documents.cjs")).href);
+const {openDocument,renderPage,searchDocument,documentOutline,pageText,pageSelection,shutdownReader}=await import(pathToFileURL(join(buildDir,"server/documents.cjs")).href);
 const {findText}=await import(pathToFileURL(join(buildDir,"shared/search.cjs")).href);
 const {resolvePdf}=await import(pathToFileURL(join(buildDir,"server/paths.cjs")).href);
 const {encodeLosslessPng}=await import(pathToFileURL(join(buildDir,"server/png.cjs")).href);
@@ -58,6 +58,11 @@ let revision;
 test("read page geometry and render real PDF as PNG",async()=>{
   const doc=await openDocument(root,"sample.pdf");revision=doc.revision;
   assert.equal(doc.pages.length,3);
+  const {glyphs}=await pageSelection(root,"sample.pdf",revision,0);
+  assert.equal(glyphs.length%5,0);
+  assert.equal(String.fromCodePoint(...glyphs.filter((_,i)=>i%5===0)),"Knockout phenotype. Knockout.");
+  assert.ok(glyphs[1]<glyphs[3]&&glyphs[2]<glyphs[4]);
+  await assert.rejects(pageSelection(root,"sample.pdf","invalid",0));
   assert.deepEqual(doc.pages[0],{width:612,height:792});
   assert.deepEqual(doc.pages[1],{width:792,height:612});
   const pic=await renderPage(root,"sample.pdf",revision,0,800);

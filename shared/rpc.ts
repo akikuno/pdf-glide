@@ -28,3 +28,8 @@ export const textRpc=defineRpc({
   name:"pdf.text",input:z.object({...versioned,page}),
   output:z.object({text:z.string(),truncated:z.boolean()}),
 });
+
+export const selectionRpc=defineRpc({
+  name:"pdf.selection",input:z.object({...versioned,page}),
+  output:z.object({glyphs:z.array(z.number().int()).max(150000)}),
+});

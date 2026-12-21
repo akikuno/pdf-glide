@@ -12,6 +12,7 @@ A PDF-only file panel for [Paseo](https://github.com/getpaseo/paseo). Read PDFs 
 
 - Search all pages without case sensitivity, including phrases spanning whitespace or line breaks. View match counts, highlights, page numbers and excerpts; jump between matches.
 - Scroll continuously between pages, jump to a page, fit to width, zoom (100–250%), and use a shared horizontal scrollbar when zoomed.
+- On desktop and web, drag across text on one page and press **Ctrl+C** (**⌘C** on Mac) or click **Copy**. Press Esc to clear. Image-only scans have no text layer. For pages exceeding 30,000 characters, use **Text**.
 - Load the document outline (PDF bookmarks), page thumbnails and selectable/copyable page text on demand.
 - Fit the whole page, rotate by 90°, and restore the reading position, zoom, rotation and horizontal position on reload.
 - Enter or leave full screen in Paseo with one button; use Escape on desktop/web or Android Back to exit.

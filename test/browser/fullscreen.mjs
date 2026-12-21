@@ -46,6 +46,7 @@ try {
         else if(name==="pdf.page"){stats.page++;result=await api.renderPage(dir,path,p.revision,p.page,p.width,p.rotation);}
         else if(name==="pdf.search"){stats.search++;result=await api.searchDocument(dir,path,p.revision,p.from,p.query,p.skip,p.countOnly);}
         else if(name==="pdf.outline")result=await api.documentOutline(dir,path,p.revision);
+        else if(name==="pdf.selection")result=await api.pageSelection(dir,path,p.revision,p.page);
         else if(name==="pdf.text")result=await api.pageText(dir,path,p.revision,p.page);
         else throw Error("unknown RPC "+name);
         res.setHeader("Content-Type","application/json");return res.end(JSON.stringify(result));
@@ -58,6 +59,53 @@ try {
   const url="http://127.0.0.1:"+server.address().port;
   const engine=process.env.BROWSER_ENGINE==="webkit"?webkit:chromium;
   browser=await engine.launch({headless:true,...(process.env.BROWSER_CHANNEL?{channel:process.env.BROWSER_CHANNEL}:{})});
+  if(process.env.TEST_SELECTION==="1"){
+    const ctx=await browser.newContext({viewport:{width:1200,height:900},permissions:["clipboard-read","clipboard-write"]});
+    const page=await ctx.newPage();
+    page.setDefaultTimeout(6000);
+    await page.setContent('<body style="font:24px sans-serif;margin:60px">配列の確認<br>PCRを合わせる</body>');
+    await page.pdf({path:join(dir,"fixture.pdf"),format:"Letter"});
+    const doc=await api.openDocument(dir,"fixture.pdf");
+    const {glyphs}=await api.pageSelection(dir,"fixture.pdf",doc.revision,0);
+    const chars=glyphs.filter((_,i)=>i%5===0).map(n=>String.fromCodePoint(n));
+    console.log("PDF text",JSON.stringify(chars.join("")));
+    await page.goto(url);
+    const layer=page.getByLabel("Select PDF text").first();
+    await layer.waitFor();
+    for(const mode of ["normal","zoom","rotate"]){
+      const zoom=mode==="zoom";
+      if(zoom){
+        await page.getByRole("button",{name:"Zoom in",exact:true}).click();
+        await page.waitForTimeout(400);
+      }
+      if(mode==="rotate"){
+        for(const name of ["More PDF tools","Fit whole page","Rotate clockwise"])
+          await page.getByRole("button",{name,exact:true}).click();
+        await page.waitForTimeout(400);
+      }
+      const rect=await layer.boundingBox();
+      const point=s=>{
+        const i=chars.indexOf(s)*5;
+        assert.ok(i>=0,s);
+        const x=(glyphs[i+1]+glyphs[i+3])/200000,y=(glyphs[i+2]+glyphs[i+4])/200000;
+        return [rect.x+rect.width*(mode==="rotate"?1-y:x),rect.y+rect.height*(mode==="rotate"?x:y)];
+      };
+      const a=point("列"),b=point("合");
+      await page.mouse.move(...(zoom?b:a));
+      await page.mouse.down();
+      await page.mouse.move(...(zoom?a:b),{steps:10});
+      await page.mouse.up();
+      const copy=page.getByRole("button",{name:"Copy selected text"});
+      await copy.waitFor();
+      await page.evaluate(()=>navigator.clipboard.writeText(""));
+      if(zoom)await copy.click();else await page.keyboard.press("Control+c");
+      await page.waitForFunction(async()=>!!(await navigator.clipboard.readText()));
+      assert.equal((await page.evaluate(()=>navigator.clipboard.readText())).replace(/\r/g,""),"列の確認\nPCRを合");
+    }
+    console.log("Japanese selection, shortcut, reverse drag, zoom and rotation passed");
+    await ctx.close();
+    await writeFile(join(dir,"fixture.pdf"),pdf);
+  }
   const pageLabel=(page,n)=>page.getByLabel("PDF page "+n,{exact:true}).first();
   const button=(page,name)=>page.getByRole("button",{name,exact:true});
   const checkPage=async(page,n)=>{

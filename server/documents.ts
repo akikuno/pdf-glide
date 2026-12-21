@@ -145,6 +145,14 @@ export function documentOutline(root:string,path:string,revision:string) {
     return pdfium({op:"outline",key:doc.key});
   });
 }
+export function pageSelection(root:string,path:string,revision:string,index:number) {
+  return execute(async()=>{
+    const doc=await load(root,path,revision);
+    ensurePage(doc,index);
+    return pdfium({op:"selection",key:doc.key,index});
+  });
+}
+
 export function pageText(root:string,path:string,revision:string,index:number) {
   return execute(async()=>{
     const doc=await load(root,path,revision);
