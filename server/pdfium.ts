@@ -84,8 +84,8 @@ const jpeg = {exports:{}};
 (function(module){${jpegSource}
 })(jpeg);
 const png = (data,w,h) => (${encodeRgb.toString()})(data,w,h,zlib);
-const encode = (data,w,h,limit) => typeof zlib.crc32 === "function"
-  ? (${encodeRaster.toString()})(data,w,h,limit,png,jpeg.exports)
+const encode = (data,w,h,limit,detail) => typeof zlib.crc32 === "function"
+  ? (${encodeRaster.toString()})(data,w,h,limit,png,jpeg.exports,detail)
   : { raw: Uint8Array.from(data) };
 (${pdfiumWorkerMain.toString()})(parentPort, workerData, encode);`;
 

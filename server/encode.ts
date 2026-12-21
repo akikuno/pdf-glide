@@ -2,7 +2,7 @@
 // so it does not depend on the host bundle's module scope.
 export function encodeRaster(data: Buffer, width: number, height: number, MAX_IMAGE_BYTES: number,
   encodeLosslessPng: typeof import("./png").encodeLosslessPng,
-  encodeJpeg: typeof import("jpeg-js").encode) {
+  encodeJpeg: typeof import("jpeg-js").encode, detail=false) {
   // Sample nearby pixels rather than run a full image analysis. Photos tend to have
   // gradual tonal variation across large regions, unlike white paper and sharp glyphs.
   function imageHeavy(data:Buffer,width:number,height:number) {
@@ -19,13 +19,14 @@ export function encodeRaster(data: Buffer, width: number, height: number, MAX_IM
   // text/line-art lossless, using JPEG only for large lossless payloads.
   let mimeType: "image/jpeg" | "image/png" = "image/png";
   let image:Buffer;
-  if(imageHeavy(data,width,height)) {
+  // Small detail regions can contain both photos and fine print. Try PNG first.
+  if(!detail&&imageHeavy(data,width,height)) {
     image=encodeJpeg({width,height,data},86).data;
     mimeType="image/jpeg";
   } else {
     image=encodeLosslessPng(data,width,height);
     if(image.length>MAX_IMAGE_BYTES){
-      const jpeg=encodeJpeg({width,height,data},86).data;
+      const jpeg=encodeJpeg({width,height,data},detail?94:86).data;
       if(jpeg.length<image.length){image=jpeg;mimeType="image/jpeg";}
     }
   }

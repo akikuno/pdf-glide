@@ -1,4 +1,5 @@
 import { HighlightProvider, readAnnotations, type Annotations, type Mark } from "./highlights";
+import { Detail } from "./detail";
 import { PinchViewport } from "./pinch";
 import { bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
@@ -67,7 +68,7 @@ export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
   </View>;
 }
 
-const Page=memo(function Page({index,source,width,height,viewport,boxes,active,c,enabled,rotation,restorePreview}:{index:number;source:Source;width:number;height:number;viewport:number;boxes:Hit[];active:Hit|undefined;c:Colors;enabled:boolean;rotation:number;restorePreview:boolean}){
+const Page=memo(function Page({index,source,width,height,viewport,x,y,visibleWidth,visibleHeight,boxes,active,c,enabled,rotation,restorePreview}:{index:number;source:Source;width:number;height:number;viewport:number;x:number;y:number;visibleWidth:number;visibleHeight:number;boxes:Hit[];active:Hit|undefined;c:Colors;enabled:boolean;rotation:number;restorePreview:boolean}){
   const render=useRpc(pageRpc);
   const cache=useQueryClient();
   // Do not scan query-cache entries for ordinary page loads or fast scrolling.
@@ -89,6 +90,9 @@ const Page=memo(function Page({index,source,width,height,viewport,boxes,active,c
     {imageSource?<Image accessibilityLabel={`PDF page ${index+1}`} source={imageSource} style={{width,height}} resizeMode="stretch"/>:
      q.error?<Message c={{...c,foreground:"#182230"} as Colors} text={formatError(q.error)} retry={()=>void q.refetch()}/>:
      <View style={{flex:1,alignItems:"center",justifyContent:"center"}}><ActivityIndicator color="#52687d"/></View>}
+    {enabled&&q.data&&!q.isPlaceholderData&&x<width&&y<height&&x+visibleWidth>0&&y+visibleHeight>0&&
+      <Detail source={source} index={index} rotation={rotation} width={width} height={height} previewWidth={q.data.width}
+        x={x} y={y} visibleWidth={visibleWidth} visibleHeight={visibleHeight}/>}
     {enabled&&q.data&&<SelectionLayer source={source} index={index} width={width} height={height} rotation={rotation}/> }
     {q.data&&boxes.map(hit=>hit.boxes.map((box,i)=>{const b=rotateBox(box,rotation);return <View key={hit.start+":"+i} pointerEvents="none" style={{position:"absolute",left:b.x*width,top:b.y*height,width:Math.max(2,b.width*width),height:Math.max(2,b.height*height),backgroundColor:active?.page===index&&active.start===hit.start?"rgba(255,153,38,0.52)":"rgba(255,225,38,0.40)",borderWidth:active?.page===index&&active.start===hit.start?1:0,borderColor:"#dc6900"}}/>;}))}
   </View>;
@@ -181,6 +185,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   const list=useRef<NativeList<number>>(null);
   const horizontal=useRef<NativeScroll>(null);
   const [readingHeight,setReadingHeight]=useState(0);
+  const [verticalOffset,setVerticalOffset]=useState(0);
   const [horizontalOffset,setHorizontalOffset]=useState(saved.x);
   const [top,setTop]=useState(saved.page);
   const [bottom,setBottom]=useState(saved.page);
@@ -249,6 +254,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
       list.current?.scrollToOffset({offset:row.offset+Math.max(0,Math.min(row.height-10,y*row.height)),animated:false});
       fraction.current=Math.max(0,Math.min(row.height-10,y*row.height))/row.length;
       setCurrent(index);
+      setVerticalOffset(row.offset+fraction.current*row.length);
       setTop(index);
       setBottom(indexAt(row.offset+Math.max(0,Math.min(row.height-10,y*row.height))+Math.max(0,readingHeight-12)));
       if(restored.current)remember({page:index,selected:index,fraction:fraction.current,...positionRef.current});
@@ -275,6 +281,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
       row.offset+LABEL_HEIGHT+anchor.v*row.height-anchor.y));
     const first=indexAt(offset);
     fraction.current=(offset-layout.rows[first].offset)/layout.rows[first].length;
+    setVerticalOffset(offset);
     setTop(first);
     setCurrent(first);
     list.current?.scrollToOffset({offset,animated:false});
@@ -290,6 +297,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
         const offset=row.offset+Math.min(row.length-1,anchor.fraction*row.length);
         list.current?.scrollToOffset({offset,animated:false});
         fraction.current=anchor.fraction;
+        setVerticalOffset(offset);
         setTop(anchor.page);setBottom(indexAt(offset+Math.max(0,readingHeight-12)));setCurrent(anchor.selected);
         scrollToX(anchor.x);previousLayout.current=layout;restored.current=true;setReadySurface(surface);
       },30);
@@ -307,6 +315,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   const scroll=useCallback((e:NativeSyntheticEvent<NativeScrollEvent>)=>{
     if(surfaceRef.current!==surface||!restored.current)return;
     const y=e.nativeEvent.contentOffset.y;
+    setVerticalOffset(y);
     const now=Date.now(),m=motion.current;
     if((now-m.at<150&&Math.abs(y-m.y)>Math.max(120,readingHeight*.35))||m.timer!==undefined){
       setFlinging(true);
@@ -457,6 +466,8 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
           <FlatList ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialScrollIndex={indexAt(Math.min(layout.rows[restoreTarget.current.page].offset,Math.max(0,(layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length)-readingHeight)))} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
             nestedScrollEnabled keyboardShouldPersistTaps="handled" onScroll={scroll} getItemLayout={(_,index)=>({index,offset:layout.rows[index].offset,length:layout.rows[index].length})}
             renderItem={({item})=><Page index={item} source={source} width={layout.rows[item].width} height={layout.rows[item].height} rotation={rotation} viewport={contentWidth} c={c} restorePreview={surface>0&&readySurface!==surface}
+              x={horizontalOffset-(contentWidth-layout.rows[item].width)/2} y={verticalOffset-layout.rows[item].offset-LABEL_HEIGHT}
+              visibleWidth={viewport} visibleHeight={readingHeight}
               boxes={byPage.get(item)??EMPTY_HITS} active={hits[active]?.page===item?hits[active]:undefined}
               enabled={!panel&&!flinging&&(item===current||(item>=top&&item<=bottom)||(prefetch!==null&&item>=prefetch.first&&item<=prefetch.last&&item>=top-1&&item<=bottom+1))}/>}/>
         </View>

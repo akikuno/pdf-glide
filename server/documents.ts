@@ -1,3 +1,4 @@
+import { tileBounds,type Tile } from "../shared/tiles";
 import { encodeRaster } from "./encode";
 import { open } from "node:fs/promises";
 import { clearTimeout, setTimeout } from "node:timers";
@@ -105,10 +106,11 @@ export function openDocument(root: string, path: string) {
     return { revision: doc.revision, pages: doc.pages };
   });
 }
-export async function renderPage(root:string,path:string,revision:string,index:number,targetWidth:number,rotation=0) {
+export async function renderPage(root:string,path:string,revision:string,index:number,targetWidth:number,rotation=0,tile?:Tile) {
+  const clip=tile&&tileBounds(tile);
   // Serving an existing raster never touches PDFium. Avoid waiting for in-flight
   // renders or search batches, but always revalidate the file before returning.
-  const keyFor = (resolvedPath:string) => JSON.stringify([resolvedPath, revision, index, targetWidth, rotation]);
+  const keyFor = (resolvedPath:string) => JSON.stringify([resolvedPath, revision, index, targetWidth, rotation, clip]);
   if (pending > 0 && rasterCache.size > 0) {
     const file = await resolvePdf(root,path);
     if (file.revision !== revision) throw new Error("PDF changed; reload it.");
@@ -125,15 +127,18 @@ export async function renderPage(root:string,path:string,revision:string,index:n
     ensurePage(doc,index);
     const original = doc.pages?.[index] ?? await pdfium({ op:"size",key:doc.key,index });
     const size=rotation%2?{width:original.height,height:original.width}:original;
+    if(clip&&Math.abs(clip.fullWidth*size.height-clip.fullHeight*size.width)>size.width+size.height)
+      throw Error("PDF tile aspect ratio mismatch");
     let scale = Math.min(targetWidth/size.width, 2600/Math.max(size.width,size.height), Math.sqrt(4_500_000/(size.width*size.height)));
     for(let attempt=0; attempt<6; attempt++) {
-      const width = Math.max(1,Math.floor(size.width*scale)),height = Math.max(1,Math.floor(size.height*scale));
-      const result = await pdfium({ op:"render",key:doc.key,index,width,height,rotation,maxBytes:MAX_IMAGE_BYTES });
+      const width = clip?.width??Math.max(1,Math.floor(size.width*scale)),height = clip?.height??Math.max(1,Math.floor(size.height*scale));
+      const result = await pdfium({ op:"render",key:doc.key,index,width,height,rotation,clip,maxBytes:MAX_IMAGE_BYTES });
       // Node <22.2 lacks native CRC32. Keep pngjs compatibility there.
       const image = "raw" in result
-        ? encodeRaster(Buffer.from(result.raw.buffer,result.raw.byteOffset,result.raw.byteLength),width,height,MAX_IMAGE_BYTES,encodeLosslessPng,encodeJpeg)
+        ? encodeRaster(Buffer.from(result.raw.buffer,result.raw.byteOffset,result.raw.byteLength),width,height,MAX_IMAGE_BYTES,encodeLosslessPng,encodeJpeg,!!clip)
         : result;
       if(image.data) return cache(cacheKey,{data:image.data,width,height,mimeType:image.mimeType});
+      if(clip)break;
       scale *= Math.min(0.8,Math.sqrt(MAX_IMAGE_BYTES/image.length)*0.9);
     }
     throw new Error("Could not render page within the size limit.");

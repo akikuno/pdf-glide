@@ -72,6 +72,36 @@ test("read page geometry and render real PDF as PNG",async()=>{
   assert.equal(Buffer.from(pic.data,"base64").subarray(0,8).toString("hex"),"89504e470d0a1a0a");
   assert.ok(pic.height>pic.width);
 });
+test("detail crops match the full PDFium raster across seams and rotations",async()=>{
+  const path="detail.pdf";
+  await writeFile(join(root,path),fixture(["Selection and small type near a tile boundary 0123456789"]));
+  const {revision}=await openDocument(root,path);
+  for(let rotation=0;rotation<4;rotation++){
+    const width=rotation%2?1584:1224;
+    const full=await renderPage(root,path,revision,0,width,rotation);
+    const reference=PNG.sync.read(Buffer.from(full.data,"base64"));
+    for(const row of [0,1])for(const col of [0,1]){
+      const tile={fullWidth:full.width,fullHeight:full.height,row,col};
+      const image=await renderPage(root,path,revision,0,width,rotation,tile);
+      assert.equal(image.mimeType,"image/png");
+      const crop=PNG.sync.read(Buffer.from(image.data,"base64"));
+      const x=col*960,y=row*960;
+      for(let i=row*64;i<Math.min(crop.height,1024+row*64);i++){
+        const start=((i+y)*full.width+x)*4;
+        const left=col*64*4,right=Math.min(crop.width,1024+col*64)*4;
+        assert.ok(crop.data.subarray(i*crop.width*4+left,i*crop.width*4+right).equals(reference.data.subarray(start+left,start+right)),
+          "pixel mismatch at rotation "+rotation+" row "+row+" col "+col+" y "+i);
+      }
+    }
+  }
+  const tile={fullWidth:4896,fullHeight:6336,row:0,col:0};
+  const detail=await renderPage(root,path,revision,0,4896,0,tile);
+  assert.equal(detail.width,1088);
+  assert.ok(PNG.sync.read(Buffer.from(detail.data,"base64")).data.some(v=>v<100));
+  await assert.rejects(renderPage(root,path,revision,0,4896,0,{...tile,col:5}));
+  await assert.rejects(renderPage(root,path,revision,0,4896,0,{...tile,fullHeight:20000}));
+  await assert.rejects(renderPage(root,path,"changed",0,4896,0,tile));
+});
 test("fast page geometry respects crop and rotation",async()=>{
   await writeFile(join(root,"rotated.pdf"),fixture(["Rotated"],"/CropBox [10 20 610 720] /Rotate 90"));
   const doc=await openDocument(root,"rotated.pdf");

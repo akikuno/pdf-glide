@@ -14,7 +14,7 @@ const dir=await mkdtemp(join(tmpdir(),"pdf-glide-web-"));
 const baselinePath=resolve("client/.reader-baseline.tsx");
 let browser,server,shutdownReader;
 try {
-  const baseline=execFileSync("git",["show","fadfbda050774eec58e1f8e742add1c39b341173:client/reader.tsx"],{encoding:"utf8"});
+  const baseline=execFileSync("git",["show","54ca11fa94c4d79d65c3835bcb219c8ef975e0e2:client/reader.tsx"],{encoding:"utf8"});
   await writeFile(baselinePath,baseline);
   await build({entryPoints:["server/documents.ts"],outdir:dir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"}});
   const api=await import(pathToFileURL(join(dir,"documents.cjs")).href);
@@ -44,6 +44,7 @@ try {
         let result;
         if(name==="pdf.open"){stats.open++;result=await api.openDocument(dir,path);}
         else if(name==="pdf.page"){stats.page++;result=await api.renderPage(dir,path,p.revision,p.page,p.width,p.rotation);}
+        else if(name==="pdf.tile")result=await api.renderPage(dir,path,p.revision,p.page,p.fullWidth,p.rotation,p);
         else if(name==="pdf.search"){stats.search++;result=await api.searchDocument(dir,path,p.revision,p.from,p.query,p.skip,p.countOnly);}
         else if(name==="pdf.outline")result=await api.documentOutline(dir,path,p.revision);
         else if(name==="pdf.selection")result=await api.pageSelection(dir,path,p.revision,p.page);
@@ -69,6 +70,43 @@ try {
     const {glyphs}=await api.pageSelection(dir,"fixture.pdf",doc.revision,0);
     const chars=glyphs.filter((_,i)=>i%5===0).map(n=>String.fromCodePoint(n));
     console.log("PDF text",JSON.stringify(chars.join("")));
+    if(process.env.QUALITY_DIR){
+      for(const version of ["baseline","candidate"]){
+        const preview=await browser.newPage({viewport:{width:1200,height:900},deviceScaleFactor:3});
+        preview.setDefaultTimeout(8000);
+        preview.on("pageerror",e=>console.log(e.message));
+        await preview.goto(url+(version==="baseline"?"?baseline=1":""));
+        const layer=preview.getByLabel("Select PDF text").first();
+        await layer.waitFor();
+        const plus=preview.getByRole("button",{name:"Zoom in",exact:true});
+        await plus.click();await plus.click();await plus.click();
+        await preview.getByText("250%",{exact:true}).waitFor();
+        const t=performance.now();
+        if(version==="candidate")await preview.waitForFunction(()=>{
+          const tiles=[...document.querySelectorAll('[data-testid="pdf-detail"] img')];
+          return tiles.length>=4&&tiles.every(img=>img.naturalWidth>0);
+        });
+        const readyMs=Math.round(performance.now()-t);
+        await preview.waitForTimeout(400);
+        const rect=await layer.boundingBox();
+        const baseWidth=await preview.getByLabel("PDF page 1",{exact:true}).first().evaluate(el=>el.querySelector("img")?.naturalWidth);
+        const tileCount=await preview.getByTestId("pdf-detail").count();
+        console.log("Quality",version,rect,baseWidth,tileCount,readyMs);
+        const x=Math.round(rect.x+rect.width*0.06),y=Math.round(rect.y+rect.height*0.05);
+        await preview.screenshot({path:join(process.env.QUALITY_DIR,version+".png"),clip:{x,y,width:398,height:165}});
+        if(version==="candidate"){
+          assert.ok(tileCount===4,"only draw visible tiles");
+          await preview.mouse.move(240,350);
+          await preview.mouse.wheel(0,750);
+          await preview.waitForTimeout(800);
+          const shifted=await layer.boundingBox();
+          assert.ok(shifted.y<rect.y-600);
+          const firstTile=await preview.getByTestId("pdf-detail").first().boundingBox();
+          assert.ok(firstTile.y>shifted.y+500,"detail follows vertical scrolling");
+        }
+        await preview.close();
+      }
+    }
     await page.goto(url);
     const layer=page.getByLabel("Select PDF text").first();
     await layer.waitFor();

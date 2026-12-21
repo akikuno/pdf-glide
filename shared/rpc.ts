@@ -1,4 +1,5 @@
 import { defineRpc } from "@getpaseo/plugin";
+import { MAX_EDGE } from "./tiles";
 import { z } from "zod";
 const source = { workspaceId: z.string().min(1), path: z.string().min(1).max(8192) };
 const versioned = { ...source, revision: z.string() };
@@ -14,6 +15,11 @@ export const openRpc = defineRpc({
 export const pageRpc = defineRpc({
   name: "pdf.page", input: z.object({ ...versioned, page, width: z.number().int().min(200).max(2200), rotation: z.number().int().min(0).max(3).default(0) }),
   output: z.object({ data: z.string(), width: z.number(), height: z.number(), mimeType: z.enum(["image/png","image/jpeg"]) }),
+});
+export const tileRpc=defineRpc({
+  name:"pdf.tile",input:z.object({...versioned,page,rotation:z.number().int().min(0).max(3),
+    fullWidth:z.number().int().positive().max(MAX_EDGE),fullHeight:z.number().int().positive().max(MAX_EDGE),col:page,row:page}),
+  output:z.object({data:z.string(),width:z.number(),height:z.number(),mimeType:z.enum(["image/png","image/jpeg"])}),
 });
 export const searchRpc = defineRpc({
   name: "pdf.search", input: z.object({ ...versioned, from: page, query: z.string().min(1).max(300), skip: page.default(0), countOnly:z.boolean().default(false) }),
