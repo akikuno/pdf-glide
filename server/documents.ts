@@ -1,9 +1,11 @@
+import { encodeRaster } from "./encode";
 import { open } from "node:fs/promises";
+import { clearTimeout, setTimeout } from "node:timers";
 import { encodeLosslessPng } from "./png";
 import { encode as encodeJpeg } from "jpeg-js";
 import { pdfium, pdfiumGeneration, shutdownPdfium } from "./pdfium";
 import { resolvePdf } from "./paths";
-import { findText } from "../shared/search";
+import { searchSlice } from "../shared/search";
 import { MAX_IMAGE_BYTES, MAX_PAGES, SEARCH_BATCH } from "../shared/limits";
 import type { Hit } from "../shared/rpc";
 
@@ -31,15 +33,27 @@ function cache(key: string, value: Raster) {
 }
 let current: Entry | undefined;
 let serial = 0;
+let idleTimer: NodeJS.Timeout | undefined;
+function releaseCaches() {
+  rasterCache.clear();
+  cacheBytes=0;
+  continuation=undefined;
+}
 let pending = 0;
 let queue: Promise<unknown> = Promise.resolve();
 // Keep only one document open in the worker. Serialize operations, including replacement.
 function execute<T>(job: () => Promise<T>): Promise<T> {
   if (pending >= 32) return Promise.reject(new Error("PDF reader is busy. Retry shortly."));
+  clearTimeout(idleTimer);
   pending++;
   const result = queue.then(job, job);
   queue = result.catch(() => {});
-  return result.finally(() => { pending--; });
+  return result.finally(() => {
+    if (--pending===0) {
+      idleTimer=setTimeout(releaseCaches,60_000) as unknown as NodeJS.Timeout;
+      idleTimer.unref();
+    }
+  });
 }
 async function load(root: string, path: string, expected?: string, resolved?: Awaited<ReturnType<typeof resolvePdf>>): Promise<Entry> {
   const file = resolved ?? await resolvePdf(root, path);
@@ -91,18 +105,6 @@ export function openDocument(root: string, path: string) {
     return { revision: doc.revision, pages: doc.pages };
   });
 }
-// Sample nearby pixels rather than run a full image analysis. Photos tend to have
-// gradual tonal variation across large regions, unlike white paper and sharp glyphs.
-function imageHeavy(data:Buffer,width:number,height:number) {
-  let transitions=0,samples=0;
-  for(let y=4;y<height;y+=13)for(let x=4;x<width-1;x+=13){
-    const p=(y*width+x)*4;
-    const delta=Math.abs(data[p]-data[p+4])+Math.abs(data[p+1]-data[p+5])+Math.abs(data[p+2]-data[p+6]);
-    if(delta>=5&&delta<=95)transitions++;
-    samples++;
-  }
-  return transitions>samples*0.04;
-}
 export async function renderPage(root:string,path:string,revision:string,index:number,targetWidth:number,rotation=0) {
   // Serving an existing raster never touches PDFium. Avoid waiting for in-flight
   // renders or search batches, but always revalidate the file before returning.
@@ -126,23 +128,12 @@ export async function renderPage(root:string,path:string,revision:string,index:n
     let scale = Math.min(targetWidth/size.width, 2600/Math.max(size.width,size.height), Math.sqrt(4_500_000/(size.width*size.height)));
     for(let attempt=0; attempt<6; attempt++) {
       const width = Math.max(1,Math.floor(size.width*scale)),height = Math.max(1,Math.floor(size.height*scale));
-      const raw = await pdfium({ op:"render",key:doc.key,index,width,height,rotation });
-      const data = Buffer.from(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength);
-      // Skip the costly second encoding for photographic content. Keep simple
-      // text/line-art lossless, using JPEG only for large lossless payloads.
-      let mimeType: Raster["mimeType"] = "image/png";
-      let image:Buffer;
-      if(imageHeavy(data,width,height)) {
-        image=encodeJpeg({width,height,data},86).data;
-        mimeType="image/jpeg";
-      } else {
-        image=encodeLosslessPng(data,width,height);
-        if(image.length>MAX_IMAGE_BYTES){
-          const jpeg=encodeJpeg({width,height,data},86).data;
-          if(jpeg.length<image.length){image=jpeg;mimeType="image/jpeg";}
-        }
-      }
-      if(image.length<=MAX_IMAGE_BYTES) return cache(cacheKey,{data:image.toString("base64"),width,height,mimeType});
+      const result = await pdfium({ op:"render",key:doc.key,index,width,height,rotation,maxBytes:MAX_IMAGE_BYTES });
+      // Node <22.2 lacks native CRC32. Keep pngjs compatibility there.
+      const image = "raw" in result
+        ? encodeRaster(Buffer.from(result.raw.buffer,result.raw.byteOffset,result.raw.byteLength),width,height,MAX_IMAGE_BYTES,encodeLosslessPng,encodeJpeg)
+        : result;
+      if(image.data) return cache(cacheKey,{data:image.data,width,height,mimeType:image.mimeType});
       scale *= Math.min(0.8,Math.sqrt(MAX_IMAGE_BYTES/image.length)*0.9);
     }
     throw new Error("Could not render page within the size limit.");
@@ -162,7 +153,9 @@ export function pageText(root:string,path:string,revision:string,index:number) {
     return {text:text.slice(0,200000),truncated:text.length>200000};
   });
 }
-export function searchDocument(root:string,path:string,revision:string,from:number,query:string,skip=0) {
+// One bounded continuation. Interleaved searches can fall back to the public skip cursor.
+let continuation: {key:string; index:number; query:string; skip:number; text:string; start:number} | undefined;
+export function searchDocument(root:string,path:string,revision:string,from:number,query:string,skip=0,countOnly=false) {
   return execute(async () => {
     const doc = await load(root,path,revision);
     ensurePage(doc,from);
@@ -171,20 +164,26 @@ export function searchDocument(root:string,path:string,revision:string,from:numb
     const end = Math.min(doc.count, from+SEARCH_BATCH);
     let totalOnBatch=0;
     for (let index=from; index<end; index++) {
-      const {text} = await pdfium({op:"text",key:doc.key,index});
-      const matches = findText(text,query);
       const offset = index===from ? skip : 0;
-      const slice = matches.slice(offset,offset+200-hits.length);
+      const resume = continuation?.key===doc.key && continuation.index===index &&
+        continuation.query===query && continuation.skip===offset ? continuation : undefined;
+      continuation = undefined;
+      const {text} = resume ?? await pdfium({op:"text",key:doc.key,index});
+      const {matches:slice, count, next} = searchSlice(text,query,resume?.start??0,resume?0:offset,200-hits.length,countOnly);
       if (slice.length) {
         const {boxes} = await pdfium({op:"boxes",key:doc.key,index,ranges:slice.map(x=>[x.start,x.count])});
         slice.forEach((m,i)=>hits.push({...m,page:index,boxes:boxes[i]??[]}));
       }
-      totalOnBatch += slice.length;
-      if (offset+slice.length<matches.length) return {hits,totalOnBatch,next:index,nextSkip:offset+slice.length,scanned:index};
+      totalOnBatch += count;
+      if (next) {
+        const nextSkip = offset+count;
+        if (text.length<=1_000_000) continuation={key:doc.key,index,query,skip:nextSkip,text,start:next};
+        return {hits,totalOnBatch,next:index,nextSkip,scanned:index};
+      }
       if(hits.length===200) return {hits,totalOnBatch,next:index+1<doc.count?index+1:null,nextSkip:0,scanned:index+1};
     }
     return {hits,totalOnBatch,next:end<doc.count?end:null,nextSkip:0,scanned:end};
   });
 }
 
-export function shutdownReader(){current=undefined;rasterCache.clear();cacheBytes=0;shutdownPdfium();}
+export function shutdownReader(){current=undefined;clearTimeout(idleTimer);releaseCaches();shutdownPdfium();}

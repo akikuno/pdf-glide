@@ -16,7 +16,7 @@ export const pageRpc = defineRpc({
   output: z.object({ data: z.string(), width: z.number(), height: z.number(), mimeType: z.enum(["image/png","image/jpeg"]) }),
 });
 export const searchRpc = defineRpc({
-  name: "pdf.search", input: z.object({ ...versioned, from: page, query: z.string().min(1).max(300), skip: page.default(0) }),
+  name: "pdf.search", input: z.object({ ...versioned, from: page, query: z.string().min(1).max(300), skip: page.default(0), countOnly:z.boolean().default(false) }),
   output: z.object({ hits: z.array(hitSchema), totalOnBatch: page, next: page.nullable(), nextSkip: page, scanned: page }),
 });
 

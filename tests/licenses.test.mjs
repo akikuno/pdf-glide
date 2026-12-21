@@ -5,6 +5,11 @@ import { readFile } from "node:fs/promises";
 const root = new URL("../", import.meta.url);
 const read = path => readFile(new URL(path, root), "utf8");
 
+test("worker encoder matches the locked jpeg-js source including attribution",async()=>{
+  assert.equal(JSON.parse(await read("server/jpeg-source.json")),
+    await read("node_modules/jpeg-js/lib/encoder.js"),"Run node scripts/sync-jpeg.mjs after a jpeg-js update");
+});
+
 test("runtime license copies match the pinned npm packages", async () => {
   const pkg = JSON.parse(await read("package.json"));
   const lock = JSON.parse(await read("package-lock.json"));

@@ -44,7 +44,7 @@ try {
         let result;
         if(name==="pdf.open"){stats.open++;result=await api.openDocument(dir,path);}
         else if(name==="pdf.page"){stats.page++;result=await api.renderPage(dir,path,p.revision,p.page,p.width,p.rotation);}
-        else if(name==="pdf.search"){stats.search++;result=await api.searchDocument(dir,path,p.revision,p.from,p.query,p.skip);}
+        else if(name==="pdf.search"){stats.search++;result=await api.searchDocument(dir,path,p.revision,p.from,p.query,p.skip,p.countOnly);}
         else if(name==="pdf.outline")result=await api.documentOutline(dir,path,p.revision);
         else if(name==="pdf.text")result=await api.pageText(dir,path,p.revision,p.page);
         else throw Error("unknown RPC "+name);
@@ -57,7 +57,7 @@ try {
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const url="http://127.0.0.1:"+server.address().port;
   const engine=process.env.BROWSER_ENGINE==="webkit"?webkit:chromium;
-  browser=await engine.launch({headless:true});
+  browser=await engine.launch({headless:true,...(process.env.BROWSER_CHANNEL?{channel:process.env.BROWSER_CHANNEL}:{})});
   const pageLabel=(page,n)=>page.getByLabel("PDF page "+n,{exact:true}).first();
   const button=(page,name)=>page.getByRole("button",{name,exact:true});
   const checkPage=async(page,n)=>{

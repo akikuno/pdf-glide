@@ -3,12 +3,27 @@ export interface TextMatch { start: number; count: number; snippet: string }
 // Search literal text, ignoring case and treating any run of whitespace as one space.
 // Keep original character offsets for PDFium's rectangle API.
 export function findText(text: string, query: string): TextMatch[] {
+  return searchSlice(text, query, 0, 0, Infinity, false).matches;
+}
+
+// A continuation starts at the end of the last returned match. Only materialize
+// snippets for hits the client can display, even on very dense pages.
+export function searchSlice(text: string, query: string, start: number, skip: number, limit: number, countOnly: boolean) {
+  const matches: TextMatch[] = [];
+  let count = 0, next = 0;
   const words = query.trim().split(/\s+/u).filter(Boolean);
-  if (!words.length) return [];
+  if (!words.length) return { matches, count, next };
   const escape = (s: string) => s.replace(/[.*+?^$\x24{}()|[\]\\]/g, "\\$&");
   const re = new RegExp(words.map(escape).join("\\s+"), "giu");
-  return Array.from(text.matchAll(re), m => ({
-    start: m.index!, count: m[0].length,
-    snippet: text.slice(Math.max(0, m.index! - 48), m.index! + m[0].length + 68).replace(/\s+/g, " ").trim(),
-  }));
+  re.lastIndex = start;
+  for (let m; (m = re.exec(text));) {
+    if (skip > 0) { skip--; continue; }
+    if (!countOnly && count === limit) return { matches, count, next };
+    count++;
+    if (countOnly) continue;
+    next = re.lastIndex;
+    matches.push({start:m.index, count:m[0].length,
+      snippet:text.slice(Math.max(0,m.index-48),next+68).replace(/\s+/g," ").trim()});
+  }
+  return { matches, count, next:0 };
 }

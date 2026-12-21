@@ -17,7 +17,7 @@ export type PdfiumRequest =
   | { op: "close"; key: string }
   | { op: "size"; key: string; index: number }
   | { op: "sizes"; key: string; count: number }
-  | { op: "render"; key: string; index: number; width: number; height: number; rotation?: number }
+  | { op: "render"; key: string; index: number; width: number; height: number; rotation?: number; maxBytes:number }
   | { op: "outline"; key: string }
   | { op: "text"; key: string; index: number }
   | { op: "boxes"; key: string; index: number; ranges: [start: number, count: number][] };
@@ -27,7 +27,7 @@ export interface PdfiumResults {
   close: null;
   size: { width: number; height: number };
   sizes: { width: number; height: number }[];
-  render: { data: Uint8Array };
+  render: { raw: Uint8Array } | ReturnType<typeof import("./encode").encodeRaster>;
   outline: { title: string; page: number | null; depth: number }[];
   text: { text: string };
   boxes: { boxes: SearchBox[][] };
@@ -52,7 +52,7 @@ export interface WasmApi {
 
 // Runs inside the worker from its source text, so it must not refer to anything outside its own
 // body except globals: server/pdfium.ts passes the port and init data in.
-export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): void {
+export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit, encode: (data: Buffer, width:number, height:number, maxBytes:number)=>PdfiumResults["render"]): void {
   interface Module {
     HEAPU8: Uint8Array;
     FS: { mkdirTree(path: string): void; writeFile(path: string, bytes: Uint8Array): void };
@@ -200,7 +200,7 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
     return null;
   }
 
-  function render(module: Module, key: string, index: number, width: number, height: number, rotation = 0) {
+  function render(module: Module, key: string, index: number, width: number, height: number, rotation = 0, maxBytes:number) {
     return withPage(module, key, index, (page) => {
       const size = width * height * 4;
       const pixels = module.wasmExports.malloc(size);
@@ -209,7 +209,7 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
       try {
         module._FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffff);
         module._FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, rotation, RENDER_FLAGS);
-        return { data: module.HEAPU8.slice(pixels, pixels + size) };
+        return encode(Buffer.from(module.HEAPU8.buffer,module.HEAPU8.byteOffset+pixels,size),width,height,maxBytes);
       } finally {
         module._FPDFBitmap_Destroy(bitmap);
         module.wasmExports.free(pixels);
@@ -341,7 +341,7 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
       case "sizes":
         return { value: sizes(module, request.key, request.count) };
       case "render":
-        return { value: render(module, request.key, request.index, request.width, request.height, request.rotation) };
+        return { value: render(module, request.key, request.index, request.width, request.height, request.rotation, request.maxBytes) };
       case "outline":
         return { value: outline(module, request.key) };
       case "text":
@@ -363,7 +363,7 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit): voi
       const failure: PdfiumFailure = error instanceof Missing ? { kind: "missing" } : fatal ? { kind: "fatal", message } : { kind: "error", message };
       response = { id, ok: false, failure };
     }
-    const data = response.ok && request.op === "render" ? (response.value as PdfiumResults["render"]).data : undefined;
+    const data = response.ok && request.op === "render" ? (response.value as {raw?:Uint8Array}).raw : undefined;
     port.postMessage(response, data ? [data.buffer as ArrayBuffer] : []);
   });
 }

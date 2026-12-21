@@ -1,3 +1,6 @@
+import jpegSource from "./jpeg-source.json";
+import { encodeRaster } from "./encode";
+import { encodeRgb } from "./png";
 import { Worker } from "node:worker_threads";
 import { PDFiumLibrary, PDFiumModule } from "@hyzyla/pdfium/inline";
 import { ERROR_MESSAGES } from "../shared/errors";
@@ -73,7 +76,18 @@ async function workerInit(): Promise<PdfiumWorkerInit> {
   return { glue, importMeta, defineProperty, wasm: await wasm.compile(await wasmBytes()) };
 }
 
-const WORKER_SOURCE = `const { parentPort, workerData } = require("node:worker_threads");\n(${pdfiumWorkerMain.toString()})(parentPort, workerData);`;
+// Bundle the pinned encoder as text. The worker never resolves packages from the workspace.
+const WORKER_SOURCE = `
+const { parentPort, workerData } = require("node:worker_threads");
+const zlib = require("node:zlib");
+const jpeg = {exports:{}};
+(function(module){${jpegSource}
+})(jpeg);
+const png = (data,w,h) => (${encodeRgb.toString()})(data,w,h,zlib);
+const encode = (data,w,h,limit) => typeof zlib.crc32 === "function"
+  ? (${encodeRaster.toString()})(data,w,h,limit,png,jpeg.exports)
+  : { raw: Uint8Array.from(data) };
+(${pdfiumWorkerMain.toString()})(parentPort, workerData, encode);`;
 
 async function ensureWorker(): Promise<Worker> {
   const data = await (init ??= workerInit().catch((error: unknown) => {

@@ -9,6 +9,12 @@ export function encodeLosslessPng(data: Buffer, width: number, height: number): 
   if (typeof crc32 !== "function") {
     return PNG.sync.write({ width, height, data } as PNG, { colorType: 2, deflateLevel: 1, filterType: 1 });
   }
+  return encodeRgb(data,width,height,{crc32, deflateSync, constants});
+}
+
+// Serialized into the worker together with the PDFium entry point.
+export function encodeRgb(data: Buffer, width: number, height: number,
+  {crc32, deflateSync, constants}: Pick<typeof import("node:zlib"), "crc32"|"deflateSync"|"constants">): Buffer {
   const rows = Buffer.allocUnsafe((width * 3 + 1) * height);
   let src = 0, dst = 0;
   for (let y = 0; y < height; y++) {

@@ -175,15 +175,51 @@ test("search all pages, repeated terms, highlight geometry, no matches",async()=
   assert.equal(repeat.hits.length,2);assert.ok(repeat.hits[1].start>repeat.hits[0].start);
   assert.equal((await searchDocument(root,"sample.pdf",revision,0,"missing")).hits.length,0);
 });
-test("block out-of-workspace and symlink access, non-PDF paths",async()=>{
+test("block out-of-workspace and symlink access, non-PDF paths",async t=>{
   await assert.rejects(resolvePdf(root,join(outside,"secret.pdf")),/outside/);
-  await symlink(join(outside,"secret.pdf"),join(root,"escape.pdf"));
-  await assert.rejects(resolvePdf(root,"escape.pdf"),/outside/);
+  let escape="escape.pdf";
+  try {
+    await symlink(join(outside,"secret.pdf"),join(root,escape));
+  } catch(e) {
+    if(process.platform!=="win32" || e.code!=="EPERM") throw e;
+    // Windows without file symlink privileges can test the same realpath boundary via a junction.
+    t.diagnostic("File symlink permission unavailable; testing an external directory junction");
+    await symlink(outside,join(root,"linked"),"junction");
+    escape=join("linked","secret.pdf");
+  }
+  await assert.rejects(resolvePdf(root,escape),/outside/);
   await assert.rejects(resolvePdf(root,"foo.txt"),/Only PDF/);
 });
 test("revision mismatch and out-of-range page",async()=>{
   await assert.rejects(renderPage(root,"sample.pdf","old",0,400),/changed/);
   await assert.rejects(renderPage(root,"sample.pdf",revision,99,400),/range/);
+});
+test("dense page resumes exactly, survives interleaving and can count without boxes",async()=>{
+  const path="dense.pdf";
+  const input=fixture(["a ".repeat(900),"a a"]);
+  // Equal-length replacements keep the PDF stream length and xref unchanged.
+  await writeFile(join(root,path),Buffer.from(input.toString().replace("/F1 20 Tf 50 700 Td","/F1 .5 Tf 01 700 Td")));
+  const {revision}=await openDocument(root,path);
+  const search=(page,skip,countOnly=false)=>searchDocument(root,path,revision,page,"a",skip,countOnly);
+  const first=await search(0,0);
+  assert.equal(first.hits.length,200);
+  const rest=await search(first.next,first.nextSkip,true);
+  assert.deepEqual(rest.hits,[]);
+  assert.equal(rest.totalOnBatch,702);
+  assert.equal(rest.next,null);
+  const all=[...first.hits];
+  let next=first.next,skip=first.nextSkip;
+  while(next!==null){
+    const r=await search(next,skip);
+    assert.ok(r.hits.length<=200);
+    all.push(...r.hits);
+    next=r.next;skip=r.nextSkip;
+  }
+  assert.equal(all.length,902);
+  for(const page of [0,1]){
+    const {text}=await pageText(root,path,revision,page);
+    assert.deepEqual(all.filter(h=>h.page===page).map(({start,count,snippet})=>({start,count,snippet})),findText(text,"a"));
+  }
 });
 test("search continues across batches",async()=>{
   await writeFile(join(root,"long.pdf"),fixture(Array.from({length:15},()=> "target text")));

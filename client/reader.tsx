@@ -68,7 +68,7 @@ const Page=memo(function Page({index,source,width,height,viewport,boxes,active,c
   const reuseRaster=useRef(restorePreview).current;
   const pixels=Math.max(200,Math.min(2200,Math.ceil(width*Math.min(2,PixelRatio.get())/128)*128));
   const q=useQuery({queryKey:["pdf-reader.page",source.workspaceId,source.path,source.revision,index,pixels,rotation],
-    queryFn:()=>render({...source,page:index,width:pixels,rotation}),staleTime:Infinity,gcTime:60000,retry:false,enabled,placeholderData:(prev,query)=>{
+    queryFn:()=>render({...source,page:index,width:pixels,rotation}),staleTime:Infinity,gcTime:15000,retry:false,enabled,placeholderData:(prev,query)=>{
       if(prev&&query?.queryKey.at(-1)===rotation)return prev;
       if(!reuseRaster)return undefined;
       // Reuse a cached raster immediately when the list moves into/out of a modal.
@@ -78,8 +78,9 @@ const Page=memo(function Page({index,source,width,height,viewport,boxes,active,c
       for(const [key,image] of candidates)if(key.at(-1)===rotation&&image&&(!best||image.width>best.width))best=image;
       return best;
     }});
+  const imageSource=useMemo(()=>q.data ? {uri:`data:${q.data.mimeType??"image/png"};base64,${q.data.data}`} : undefined,[q.data]);
   const body=<View style={{width,height,backgroundColor:"#fff",position:"relative",overflow:"hidden"}}>
-    {q.data?<Image accessibilityLabel={`PDF page ${index+1}`} source={{uri:`data:${q.data.mimeType??"image/png"};base64,${q.data.data}`}} style={{width,height}} resizeMode="stretch"/>:
+    {imageSource?<Image accessibilityLabel={`PDF page ${index+1}`} source={imageSource} style={{width,height}} resizeMode="stretch"/>:
      q.error?<Message c={{...c,foreground:"#182230"} as Colors} text={formatError(q.error)} retry={()=>void q.refetch()}/>:
      <View style={{flex:1,alignItems:"center",justifyContent:"center"}}><ActivityIndicator color="#52687d"/></View>}
     {q.data&&boxes.map(hit=>hit.boxes.map((box,i)=>{const b=rotateBox(box,rotation);return <View key={hit.start+":"+i} pointerEvents="none" style={{position:"absolute",left:b.x*width,top:b.y*height,width:Math.max(2,b.width*width),height:Math.max(2,b.height*height),backgroundColor:active?.page===index&&active.start===hit.start?"rgba(255,153,38,0.52)":"rgba(255,225,38,0.40)",borderWidth:active?.page===index&&active.start===hit.start?1:0,borderColor:"#dc6900"}}/>;}))}
@@ -292,7 +293,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
     void (async()=>{
       try{
         while(cursor!==null&&token.current===run){
-          const result=await searchRef.current({...source,query:request.query,from:cursor,skip});
+          const result=await searchRef.current({...source,query:request.query,from:cursor,skip,countOnly:found.length>=3000});
           if(token.current!==run)return;
           count+=result.totalOnBatch;
           if(found.length<3000)found=found.concat(result.hits.slice(0,3000-found.length));
