@@ -155,6 +155,59 @@ try {
     await page.close();
     console.log("Ctrl+wheel passed: normal, full screen, limits, toolbar, plain scroll");
   }
+  if(engine===chromium)for(const android of [false,true]){
+    const viewport=android?{width:820,height:1180}:{width:390,height:844};
+    const ctx=await browser.newContext({viewport,hasTouch:true,isMobile:true});
+    const page=await ctx.newPage();
+    page.on("pageerror",err=>console.error(err.message));
+    page.setDefaultTimeout(5000);
+    await page.goto(url+(android?"?android=1":""));
+    // Native Android has no outer browser page zoom. Keep one-finger browser
+    // scrolling in the shim, and test actual web default prevention separately.
+    if(android)await page.addStyleTag({content:"* {touch-action:pan-x pan-y !important}"});
+    await checkPage(page,1);
+    const cdp=await ctx.newCDPSession(page);
+    const image=pageLabel(page,1);
+    const fire=(type,touchPoints)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints});
+    for(const full of [false,true]){
+      if(full)await button(page,"Enter full screen").click();
+      await image.waitFor();
+      await page.waitForTimeout(250);
+      const start=await image.boundingBox();
+      const x=Math.round(start.x+start.width*.36),y=Math.round(start.y+start.height*.21);
+      const pair=d=>[{x:x-d,y,id:1},{x:x+d,y,id:2}];
+      async function pinch(a,b){
+        await fire("touchStart",pair(a));
+        for(let i=1;i<=5;i++)await fire("touchMove",pair(a+(b-a)*i/5));
+        await fire("touchEnd",[]);
+        await page.waitForTimeout(350);
+      }
+      await pinch(40,60);
+      const grown=await image.boundingBox();
+      console.log("Pinch",android,full,start,grown);
+      assert.ok(Math.abs(grown.width/start.width-1.5)<.02);
+      assert.ok(Math.abs(grown.x+(x-start.x)*1.5-x)<4,"horizontal anchor");
+      assert.ok(Math.abs(grown.y+(y-start.y)*1.5-y)<4,"vertical anchor");
+      await pinch(60,40);
+      const back=await image.boundingBox();
+      assert.ok(Math.abs(back.width-start.width)<2);
+      assert.ok(Math.abs(back.y-start.y)<4);
+      await fire("touchStart",pair(40));
+      await fire("touchMove",pair(65));
+      await fire("touchCancel",[]);
+      await page.waitForTimeout(160);
+      assert.ok(Math.abs((await image.boundingBox()).width-start.width)<2,"cancelled gesture");
+      assert.equal(await page.evaluate(()=>window.visualViewport.scale),1);
+    }
+    const before=await image.boundingBox();
+    const x=Math.round(before.x+before.width/2),y=Math.round(before.y+260);
+    await fire("touchStart",[{x,y}]);
+    for(let i=1;i<=6;i++)await fire("touchMove",[{x,y:y-i*15}]);
+    await fire("touchEnd",[]);
+    await page.waitForTimeout(200);
+    assert.ok((await image.boundingBox()).y<before.y-10,"single finger scroll");
+    await ctx.close();
+  }
   const checkCompactToggle=async(page,name,container)=>{
     const mode=await button(page,name).boundingBox();
     const more=await button(page,"More PDF tools").boundingBox();

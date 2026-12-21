@@ -67,6 +67,7 @@ On iPhone and Android, no separate plugin installation is needed. Connect the mo
 | ‹ / › | Previous / next match |
 | Go | Jump to the entered page |
 | Fit | Fit to page width |
+| Pinch | Spread two fingers on a page to zoom in, pinch to zoom out (100–250%). Scroll with one finger. |
 | Ctrl + mouse wheel | Scroll up over the PDF to zoom in, down to zoom out (10 percentage points per step, 100–250%). Works in normal and full-screen views. |
 | − / + | Zoom; use the shared horizontal scrollbar at the bottom when zoomed. |
 | ↻ | Reload, preserving the reading position |
@@ -104,7 +105,7 @@ Tests render synthetic PDFs with PDFium and check PNG/JPEG output, text, search 
 - Every search scans all pages and counts all matches; only the first 3,000 matches can be displayed, navigated to and highlighted. PDF text order and character mappings can affect results; highlights may be offset in unusual PDFs.
 - Some PDFs with non-embedded Japanese fonts use an existing font on the daemon host (e.g., MS Gothic, Yu Gothic, Meiryo or Noto Sans CJK). No fonts are downloaded; missing fonts or compressed-only font metadata can still cause missing text.
 - Outline requires embedded PDF bookmarks. No direct text selection on page images, link interaction, OCR or annotation editing; select and copy page text in the Text panel. Reading position is stored in client/tab state; the PDF itself remains unchanged.
-- Image-heavy pages may use JPEG to reduce transfer size, with some loss of fine detail. Use the zoom buttons or Ctrl + mouse wheel.
+- Image-heavy pages may use JPEG to reduce transfer size, with some loss of fine detail. Pinch, use the zoom buttons or hold Ctrl while scrolling.
 
 ## License
 

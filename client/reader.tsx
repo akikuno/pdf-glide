@@ -1,9 +1,10 @@
+import { PinchViewport } from "./pinch";
 import { bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
 import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { FlatList, ScrollView, copyText } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData,useQuery,useQueryClient } from "@tanstack/react-query";
-import { memo,useState,useEffect,useMemo,useRef,useCallback } from "react";
+import { memo,useState,useLayoutEffect,useEffect,useMemo,useRef,useCallback } from "react";
 import { View,Text,TextInput,Pressable,Image,ActivityIndicator,PixelRatio,Modal,SafeAreaView,Platform,StatusBar, type FlatList as NativeList, type ScrollView as NativeScroll, type NativeSyntheticEvent,type NativeScrollEvent } from "react-native";
 import { openRpc,pageRpc,searchRpc,outlineRpc,textRpc,type Hit } from "../shared/rpc";
 
@@ -250,6 +251,31 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
     }
   },[layout,pages.length,viewport,indexAt,readingHeight,remember]);
   const previousLayout=useRef(layout);
+  // Anchor to a page, not a fraction of the whole document: labels and gaps do not scale.
+  const pinchAnchor=useRef<{page:number;u:number;v:number;x:number;y:number}|null>(null);
+  function commitPinch(next:number,{x,y}:{x:number;y:number}){
+    if(!restored.current)return;
+    const absoluteY=layout.rows[top].offset+fraction.current*layout.rows[top].length+y;
+    const page=indexAt(absoluteY),row=layout.rows[page];
+    pinchAnchor.current={page,x,y,u:(horizontalOffset+x-contentWidth/2)/row.width,
+      v:(absoluteY-row.offset-LABEL_HEIGHT)/row.height};
+    setZoom(next);
+  }
+  useLayoutEffect(()=>{
+    const anchor=pinchAnchor.current;
+    if(!anchor||previousLayout.current===layout)return;
+    pinchAnchor.current=null;
+    previousLayout.current=layout;
+    const row=layout.rows[anchor.page],last=layout.rows[layout.rows.length-1];
+    const offset=Math.max(0,Math.min(last.offset+last.length-readingHeight,
+      row.offset+LABEL_HEIGHT+anchor.v*row.height-anchor.y));
+    const first=indexAt(offset);
+    fraction.current=(offset-layout.rows[first].offset)/layout.rows[first].length;
+    setTop(first);
+    setCurrent(first);
+    list.current?.scrollToOffset({offset,animated:false});
+    scrollToX(contentWidth/2+anchor.u*row.width-anchor.x);
+  },[layout,contentWidth,readingHeight,indexAt,scrollToX]);
   useEffect(()=>{
     if(!viewport||!readingHeight)return;
     if(!restored.current){
@@ -415,7 +441,8 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
       </View>}
     </View>
     <View ref={wheelSurface} style={{flex:1,minHeight:0}} onLayout={e=>{if(surfaceRef.current===surface)setReadingHeight(Math.floor(e.nativeEvent.layout.height));}}>
-      {viewport>0&&readingHeight>0&&<ScrollView ref={horizontal} horizontal nestedScrollEnabled style={{flex:1}} contentContainerStyle={{height:readingHeight}}
+      {viewport>0&&readingHeight>0&&<PinchViewport width={viewport} height={readingHeight} zoom={zoom} commit={commitPinch}>
+      <ScrollView ref={horizontal} horizontal nestedScrollEnabled style={{flex:1}} contentContainerStyle={{height:readingHeight}}
         showsHorizontalScrollIndicator={false} scrollEventThrottle={32} onScroll={e=>{if(surfaceRef.current===surface&&restored.current)setHorizontalOffset(e.nativeEvent.contentOffset.x);}}>
         <View style={{width:contentWidth,height:readingHeight,flexShrink:0}}>
           <FlatList ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialScrollIndex={indexAt(Math.min(layout.rows[restoreTarget.current.page].offset,Math.max(0,(layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length)-readingHeight)))} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
@@ -424,7 +451,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
               boxes={byPage.get(item)??EMPTY_HITS} active={hits[active]?.page===item?hits[active]:undefined}
               enabled={!panel&&!flinging&&(item===current||(item>=top&&item<=bottom)||(prefetch!==null&&item>=prefetch.first&&item<=prefetch.last&&item>=top-1&&item<=bottom+1))}/>}/>
         </View>
-      </ScrollView>}
+      </ScrollView></PinchViewport>}
       {panel&&<View style={{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:c.surface0}}>
         <View style={{padding:8,borderBottomWidth:1,borderColor:c.border,flexDirection:"row",alignItems:"center",gap:8}}>
           <Text style={{flex:1,fontSize:16,fontWeight:"600",color:c.foreground}}>{panel==="contents"?"Contents":panel==="text"?`Page ${current+1} text`:"Page thumbnails"}</Text>

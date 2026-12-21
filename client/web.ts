@@ -76,3 +76,31 @@ export function bindWheelZoom(node:unknown,step:(direction:1|-1)=>void){
   el.addEventListener("wheel",wheel,{passive:false,capture:true});
   return ()=>el.removeEventListener("wheel",wheel,true);
 }
+
+type TouchInput={touches:ArrayLike<{clientX:number;clientY:number}>;preventDefault():void};
+interface TouchSurface{
+  getBoundingClientRect():{left:number;top:number};
+  addEventListener(name:string,handler:(event:TouchInput)=>void,options:{capture:true;passive:false}):void;
+  removeEventListener(name:string,handler:(event:TouchInput)=>void,capture:boolean):void;
+}
+
+export function bindPinch(node:unknown,update:(distance:number,x:number,y:number)=>void,finish:(cancel:boolean)=>void){
+  const el=node as TouchSurface;
+  if(Platform.OS!=="web"||!el?.addEventListener)return;
+  let active=false;
+  function end(cancel:boolean){
+    if(active)finish(cancel);
+    active=false;
+  }
+  function touch(e:TouchInput){
+    if(e.touches.length!==2){end(e.touches.length>2);return;}
+    e.preventDefault();
+    active=true;
+    const a=e.touches[0],b=e.touches[1],r=el.getBoundingClientRect();
+    update(Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY),
+      (a.clientX+b.clientX)/2-r.left,(a.clientY+b.clientY)/2-r.top);
+  }
+  const events={touchstart:touch,touchmove:touch,touchend:()=>end(false),touchcancel:()=>end(true)};
+  for(const [name,handler] of Object.entries(events))el.addEventListener(name,handler,{capture:true,passive:false});
+  return ()=>{for(const [name,handler] of Object.entries(events))el.removeEventListener(name,handler,true);};
+}
