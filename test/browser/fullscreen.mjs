@@ -294,6 +294,33 @@ try {
     assert.ok((await image.boundingBox()).y<before.y-10,"single finger scroll");
     await ctx.close();
   }
+  if(engine===chromium)for(const fault of [false,true]){
+    const page=await browser.newPage({viewport:{width:1024,height:706},deviceScaleFactor:2,hasTouch:true,isMobile:true});
+    page.setDefaultTimeout(6500);
+    const errors=[];page.on("pageerror",e=>errors.push(e.message));
+    await page.goto(url+"?ios=1"+(fault?"&failDetail=1":""));
+    await checkPage(page,1);
+    const plus=button(page,"Zoom in"),minus=button(page,"Zoom out");
+    await plus.click();await plus.click();await plus.click();
+    await page.getByText("250%",{exact:true}).waitFor();
+    if(fault)await page.waitForFunction(()=>window.detailFault);
+    else await page.getByTestId("pdf-detail").first().waitFor();
+    for(let i=0;i<3;i++){
+      await page.mouse.move(220,320);
+      await page.mouse.wheel(0,330);await page.waitForTimeout(190);
+      await minus.click();await page.waitForTimeout(180);
+      await plus.click();
+      await page.mouse.move(220,320);
+      await page.mouse.wheel(0,-330);await page.waitForTimeout(240);
+    }
+    await pageLabel(page,1).waitFor();
+    await button(page,"Fit page to width").click();
+    await checkPage(page,1);
+    await page.getByLabel("Select PDF text").first().waitFor();
+    assert.deepEqual(errors,[]);
+    console.log("Tablet zoom and scroll passed, injected render fault:",fault);
+    await page.close();
+  }
   const checkCompactToggle=async(page,name,container)=>{
     const mode=await button(page,name).boundingBox();
     const more=await button(page,"More PDF tools").boundingBox();
