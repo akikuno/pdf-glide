@@ -12,7 +12,7 @@ A PDF-only file panel for [Paseo](https://github.com/getpaseo/paseo). Read PDFs 
 
 - Search all pages without case sensitivity, including phrases spanning whitespace or line breaks. View match counts, highlights, page numbers and excerpts; jump between matches.
 - Scroll continuously between pages, jump to a page, fit to width, zoom (50–200%), and use a shared horizontal scrollbar when zoomed.
-- On touchscreens, hold the first character and tap the last on the same page. Choose **Copy** or **Highlight**. Tap a yellow highlight and choose **Remove** to clear it. Overlapping highlights merge. Up to 200 ranges are kept as offsets in Paseo tab state, without the text. Restoring them requires the same file revision and retained tab state.
+- On touchscreens, hold until the text is selected, then slide in either direction or across lines on the same page. Hold an English word to select it. Drag either handle to refine the range. Tap outside to clear. The ⋯ menu includes Select all for the current page. Choose **Copy** or **Highlight**. Tap a yellow highlight and choose **Remove** to clear it. Overlapping highlights merge. Up to 200 ranges are kept as offsets in Paseo tab state, without the text. Restoring them requires the same file revision and retained tab state.
 - On desktop and web, drag across text on one page and press **Ctrl+C** (**⌘C** on Mac) or click **Copy**. Press Esc to clear. Image-only scans have no text layer. For pages exceeding 30,000 characters, use **Text**.
 - Load the document outline (PDF bookmarks), page thumbnails and selectable/copyable page text on demand.
 - Fit the whole page, rotate by 90°, and restore the reading position, zoom, rotation and horizontal position on reload.
@@ -66,14 +66,14 @@ On iPhone and Android, no separate plugin installation is needed. Connect the mo
 | --- | --- |
 | Find / Search | Enter a query and search the entire document; the count increases as the search progresses. |
 | ‹ / › | Previous / next match |
-| Print / Ctrl+P / Cmd+P | Print the original PDF on desktop or web. On narrow screens, open ⋯. If the dialog does not appear, choose Save PDF. Viewer highlights are not included. |
+| 🖨 / Ctrl+P / Cmd+P | Print the original PDF on desktop or web. On narrow screens, open ⋯. If the dialog does not appear, choose Save PDF. Viewer highlights are not included. |
 | Go | Jump to the entered page |
 | Fit | Fit to page width |
 | Pinch | Spread two fingers on a page to zoom in, pinch to zoom out (50–200%). Scroll with one finger. |
 | Ctrl + mouse wheel | Scroll up over the PDF to zoom in, down to zoom out (10 percentage points per step, 50–200%). Works in normal and full-screen views. |
 | − / + | Zoom; use the shared horizontal scrollbar at the bottom when zoomed. |
 | ↻ | Reload, preserving the reading position |
-| ⛶ / Exit | Enter / exit in-app full screen |
+| ⛶ / Exit | Full screen hides the toolbar. Double-tap to return to 100% or zoom to 150% from 100%. Tap Exit at the top right to return. |
 | ⋯ | Contents (outline), Pages (thumbnails), Text (select/copy), Fit page, Rotate ↻ |
 
 Full screen is within Paseo; it does not hide the OS taskbar or browser chrome.

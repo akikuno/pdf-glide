@@ -65,7 +65,7 @@ try {
     const ctx=await browser.newContext({viewport:{width:1200,height:900},permissions:["clipboard-read","clipboard-write"]});
     const page=await ctx.newPage();
     page.setDefaultTimeout(6000);
-    await page.setContent('<body style="font:24px sans-serif;margin:60px">配列の確認<br>PCRを合わせる</body>');
+    await page.setContent('<body style="font:24px sans-serif;margin:60px">配列の確認<br>PCRを合わせる<br>Word selection test</body>');
     await page.pdf({path:join(dir,"fixture.pdf"),format:"Letter"});
     const doc=await api.openDocument(dir,"fixture.pdf");
     const {glyphs}=await api.pageSelection(dir,"fixture.pdf",doc.revision,0);
@@ -143,9 +143,10 @@ try {
     }
     console.log("Japanese selection, shortcut, reverse drag, zoom and rotation passed");
     await ctx.close();
-    for(const android of [false,true]){
+    for(const device of ["phone","tablet","android"]){
+      const android=device==="android";
       const mobile=await browser.newContext({hasTouch:true,isMobile:true,deviceScaleFactor:2,
-        viewport:android?{width:820,height:1180}:{width:390,height:844},permissions:["clipboard-read","clipboard-write"]});
+        viewport:device!=="phone"?{width:820,height:1180}:{width:390,height:844},permissions:["clipboard-read","clipboard-write"]});
       const p=await mobile.newPage();
       p.setDefaultTimeout(4000);
       p.on("pageerror",e=>console.error(e.message));
@@ -153,19 +154,66 @@ try {
       await p.goto(url+(android?"?android=1":""));
       const target=p.getByLabel("Select PDF text").first();
       await target.waitFor();
-      async function tap(s,hold=false){
+      async function point(s){
         const rect=await target.boundingBox();
         const i=chars.indexOf(s)*5;
         const x=rect.x+rect.width*(glyphs[i+1]+glyphs[i+3])/200000;
         const y=rect.y+rect.height*(glyphs[i+2]+glyphs[i+4])/200000;
+        return {x,y};
+      }
+      async function tap(s,hold=false){
+        const {x,y}=await point(s);
         await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
         if(hold)await p.waitForTimeout(560);
         await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
       }
       const action=name=>p.getByRole("button",{name,exact:true});
+      async function drag(from,to,expected){
+        const a=await point(from),b=await point(to);
+        const fire=(type,touchPoints)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints});
+        await fire("touchStart",[a]);
+        await p.waitForTimeout(370);
+        const selection=p.getByTestId("pdf-selection");
+        const initial=await selection.first().boundingBox();
+        for(let i=1;i<=6;i++)await fire("touchMove",[{x:a.x+(b.x-a.x)*i/6,y:a.y+(b.y-a.y)*i/6}]);
+        await p.waitForTimeout(100);
+        assert.ok(await selection.count()>1||(await selection.first().boundingBox()).width>initial.width);
+        assert.equal(await action("Copy selected text").count(),0);
+        await fire("touchEnd",[]);
+        await action("Highlight selection").waitFor();
+        await checkCopy(expected);
+      }
+      async function checkCopy(expected){
+        await action("Copy selected text").tap();
+        await p.getByText("Copied",{exact:true}).waitFor();
+        assert.equal((await p.evaluate(()=>navigator.clipboard.readText())).replace(/\r/g,""),expected);
+        if(await action("Clear selection").count())await action("Clear selection").tap();
+        else {
+          await action("More selection actions").tap();
+          assert.equal(await action("Clear selection").textContent(),"×");
+          await action("Clear selection").tap();
+        }
+        await p.waitForTimeout(160);
+      }
+      await drag("列","認","列の確認");
+      await drag("認","列","列の確認");
+      await drag("列","合","列の確認\nPCRを合");
+      await drag("合","列","列の確認\nPCRを合");
+      await tap("d",true);
+      await checkCopy("Word");
+      console.log("Touch drag and English word passed",android);
       await tap("列",true);
-      await p.getByText("Tap last character").waitFor();
-      await tap("合");
+      async function adjust(side,from,to){
+        const handle=p.getByTestId("selection-"+side);
+        const rect=await handle.boundingBox(),a=await point(from),b=await point(to);
+        const x=rect.x+18,y=rect.y+18;
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
+        for(let i=1;i<=5;i++)await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x+(b.x-a.x)*i/5,y:y+(b.y-a.y)*i/5}]});
+        await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      }
+      await adjust("end","列","合");
+      await adjust("start","列","配");
+      await adjust("start","配","列");
       await action("Highlight selection").waitFor();
       await p.evaluate(()=>navigator.clipboard.writeText(""));
       await action("Copy selected text").tap();
@@ -179,6 +227,8 @@ try {
       // Simulate Paseo restoring the tab. Only character indices should persist.
       await p.addInitScript(state=>{window.restoredTab=state;},{annotations:saved});
       await p.reload();
+      // The simulated native client must not acquire a second browser-level pinch.
+      if(android)await p.addStyleTag({content:"*:not([data-testid^='selection-']) {touch-action:pan-x pan-y !important}"});
       await mark.waitFor();
       await action("Enter full screen").tap();
       await action("Exit full screen").waitFor();
@@ -188,7 +238,40 @@ try {
       await action("Remove highlight").tap();
       await mark.waitFor({state:"detached"});
       assert.equal(await p.evaluate(()=>window.readingState.annotations.marks.length),0);
-      console.log("Touch copy and highlight passed",android);
+      const touch=(type,touchPoints)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints});
+      async function resize(from,to){
+        const box=await target.boundingBox();
+        const x=box.x+box.width/2,y=box.y+box.height*.32;
+        const pair=d=>[{x:x-d,y,id:1},{x:x+d,y,id:2}];
+        await touch("touchStart",pair(from));
+        for(let i=1;i<=6;i++)await touch("touchMove",pair(from+(to-from)*i/6));
+        await touch("touchEnd",[]);
+        await p.waitForTimeout(350);
+        assert.equal(await p.evaluate(()=>window.visualViewport.scale),1,"outer page stayed at 100%");
+        return (await target.boundingBox()).width/box.width;
+      }
+      assert.ok(Math.abs(await resize(70,35)-.5)<.02);
+      await drag("列","認","列の確認");
+      await tap("d",true);
+      await adjust("end","d","t");
+      await checkCopy("Word select");
+      await tap("d",true);
+      await action("More selection actions").tap();
+      await action("Select all on page").tap();
+      await action("Copy selected text").tap();
+      await p.getByText("Copied",{exact:true}).waitFor();
+      assert.equal((await p.evaluate(()=>navigator.clipboard.readText())).replace(/\r/g,""),chars.join("").replace(/\r/g,""));
+      const area=await target.boundingBox();
+      await p.touchscreen.tap(area.x+area.width*.7,area.y+area.height*.75);
+      await p.getByTestId("selection-start").waitFor({state:"detached"});
+      await tap("d",true);
+      await action("Copy selected text").waitFor();
+      assert.ok(Math.abs(await resize(35,70)-2)<.02);
+      await checkCopy("Word");
+      await drag("合","列","列の確認\nPCRを合");
+      await tap("d",true);
+      await checkCopy("Word");
+      console.log("Fullscreen pinch and selection passed",device);
       await mobile.close();
     }
     await writeFile(join(dir,"fixture.pdf"),pdf);
@@ -231,15 +314,16 @@ try {
     await button(page,"Enter full screen").click();
     await button(page,"Exit full screen").waitFor();
     await layer.waitFor();
-    await roll(-120);await show("110%");
+    const fitWidth=(await layer.boundingBox()).width;
+    await roll(-120);await page.waitForTimeout(200);
     await layer.evaluate(el=>{
       for(let i=0;i<18;i++)el.dispatchEvent(new WheelEvent("wheel",{ctrlKey:true,deltaY:-100,bubbles:true,cancelable:true}));
     });
-    await show("200%");
-    assert.ok(await button(page,"Zoom in").isDisabled());
-    await roll(120);await show("190%");
+    await page.waitForFunction(w=>Math.abs(document.querySelector('[aria-label="Select PDF text"]').getBoundingClientRect().width-2*w)<2,fitWidth);
+    await roll(120);await page.waitForTimeout(250);
     await button(page,"Exit full screen").click();
     await button(page,"Enter full screen").waitFor();
+    await show("190%");
     await layer.waitFor();
     await roll(120);await show("180%");
     const before=await layer.boundingBox();
@@ -258,7 +342,7 @@ try {
     await page.goto(url+(android?"?android=1":""));
     // Native Android has no outer browser page zoom. Keep one-finger browser
     // scrolling in the shim, and test actual web default prevention separately.
-    if(android)await page.addStyleTag({content:"* {touch-action:pan-x pan-y !important}"});
+    if(android)await page.addStyleTag({content:"*:not([data-testid^='selection-']) {touch-action:pan-x pan-y !important}"});
     await checkPage(page,1);
     const cdp=await ctx.newCDPSession(page);
     const image=pageLabel(page,1);
@@ -288,8 +372,54 @@ try {
       assert.ok(Math.abs(back.y-start.y)<4);
       await pinch(60,20);
       assert.ok(Math.abs((await image.boundingBox()).width/start.width-.5)<.02);
-      await button(page,"Fit page to width").click();
-      await page.waitForTimeout(350);
+      await pinch(30,60);
+      assert.ok(Math.abs((await image.boundingBox()).width-start.width)<2,"rezoom from 50%");
+      if(full){
+        await fire("touchStart",pair(70));
+        for(const d of [55,40,25,20,25,30,35,40])await fire("touchMove",pair(d));
+        await fire("touchEnd",[]);
+        await page.waitForTimeout(350);
+        assert.ok(Math.abs((await image.boundingBox()).width-start.width)<3,"reverse at minimum without lifting fingers");
+        // Stagger the contacts, keep one finger stationary, and add a third.
+        const fixed={x:x-36,y,id:1};
+        const moving=d=>[fixed,{x:fixed.x+d,y,id:2}];
+        await fire("touchStart",[fixed]);
+        await page.waitForTimeout(85);
+        await fire("touchStart",moving(72));
+        for(const d of [64,56,48,40,36])await fire("touchMove",moving(d));
+        await fire("touchStart",[...moving(36),{x:x+50,y:y+40,id:3}]);
+        await fire("touchEnd",[]);
+        await page.waitForTimeout(350);
+        assert.ok(Math.abs((await image.boundingBox()).width/start.width-.5)<.03,"third contact preserves pinch");
+        await page.touchscreen.tap(x,y);await page.touchscreen.tap(x,y);
+        await page.waitForTimeout(350);
+        assert.ok(Math.abs((await image.boundingBox()).width-start.width)<3,"double tap restores width");
+        {
+          // Hold one finger down between pinch sequences.
+          const gesture=async(a,b)=>image.evaluate((node,{a,b,x,y})=>{
+            function emit(type,d,one=false){
+              const points=[x-50,x-50+d].slice(0,one?1:2).map((clientX,identifier)=>
+                new Touch({identifier,target:node,clientX,clientY:y,pageX:clientX,pageY:y}));
+              node.dispatchEvent(new TouchEvent(type,{touches:points,targetTouches:points,changedTouches:points,bubbles:true,cancelable:true}));
+            }
+            emit("touchstart",a);emit("touchmove",b);emit("touchend",b,true);
+          },{a,b,x,y});
+          await gesture(100,50);
+          await page.waitForTimeout(300);
+          assert.ok(Math.abs((await image.boundingBox()).width/start.width-.5)<.02);
+          await gesture(50,100);
+          await page.waitForTimeout(300);
+          assert.ok(Math.abs((await image.boundingBox()).width-start.width)<3,"regrip with one finger down");
+        }
+        await pinch(60,25);
+        const half=await image.boundingBox();
+        const left=half.x-18;
+        await fire("touchStart",[{x:left,y,id:1},{x:left+48,y,id:2}]);
+        for(let i=1;i<=6;i++)await fire("touchMove",[{x:left-i*4,y,id:1},{x:left+48+i*4,y,id:2}]);
+        await fire("touchEnd",[]);
+        await page.waitForTimeout(350);
+        assert.ok(Math.abs((await image.boundingBox()).width-start.width)<2,"rezoom with a finger in margin");
+      }
       await fire("touchStart",pair(40));
       await fire("touchMove",pair(65));
       await fire("touchCancel",[]);
@@ -455,7 +585,7 @@ try {
     assert.equal(await page.locator("iframe").count(),1);
     await button(page,"Enter full screen").click();
     await button(page,"Exit full screen").waitFor();
-    await page.getByRole("dialog").getByRole("button",{name:"Print PDF"}).focus();
+    await button(page,"Exit full screen").focus();
     await page.keyboard.press("Meta+p");
     await page.waitForFunction(()=>window.printJobs.length===3);
     await button(page,"Exit full screen").click();
@@ -501,7 +631,7 @@ try {
     let t=performance.now();
     await button(page,"Enter full screen").click();
     await button(page,"Exit full screen").waitFor({state:"visible"});
-    await checkPage(page,8);
+    await pageLabel(page,8).waitFor();
     const enter=performance.now()-t;
     // Mimic a real Android overlay that intercepts all touches in the top
     // 48 CSS pixels. The exit button must remain uncovered and actionable.
@@ -513,24 +643,20 @@ try {
         document.body.appendChild(bar);
       });
       const exitBounds=await button(page,"Exit full screen").boundingBox();
-      const countBounds=await page.getByText("8 / 12",{exact:true}).boundingBox();
+
       assert.ok(exitBounds&&exitBounds.y>=48,"Exit button overlaps simulated system status bar");
-      assert.ok(countBounds&&countBounds.y>=48,"Page toolbar overlaps simulated system status bar");
+
     }
-    await page.getByText("2 / 2",{exact:true}).waitFor({state:"visible"});
-    await page.getByText("150%",{exact:true}).waitFor({state:"visible"});
-    assert.equal(await page.getByLabel("Search PDF text",{exact:true}).inputValue(),"Target");
     const dialog=page.getByRole("dialog").first();
-    if(compactBefore!==null){
-      const compactAfter=await checkCompactToggle(page,"Exit full screen",dialog);
-      assert.ok(Math.abs(compactAfter-compactBefore)<=3,"right-edge offset changed between modes");
-    }
+    for(const name of ["Zoom in","Zoom out","Search entire PDF","Jump to page","Print PDF"])
+      assert.equal(await button(page,name).count(),0);
+    assert.equal(await page.getByLabel("Go to page").count(),0);
     const bounds=await dialog.boundingBox();
     assert.ok(bounds&&bounds.width>=viewport.width*.9&&bounds.height>=viewport.height*.9,"modal does not cover viewport "+JSON.stringify(bounds));
     if(viewport.width===390){
       await page.setViewportSize({width:844,height:390});
-      await checkPage(page,8);
-      await page.getByText("2 / 2",{exact:true}).waitFor({state:"visible"});
+      await pageLabel(page,8).waitFor();
+
       // React Native Web can briefly detach/recreate the toolbar during a
       // viewport resize, even while the cached page and match count are visible.
       // Wait for the real control to be stable and receive pointer events
@@ -540,7 +666,7 @@ try {
       const landscapeExit=await landscapeButton.boundingBox();
       assert.ok(landscapeExit&&landscapeExit.y>=48,"Landscape Exit overlaps system bar");
       await page.setViewportSize(viewport);
-      await checkPage(page,8);
+      await pageLabel(page,8).waitFor();
       console.log("Full screen portrait/landscape resize passed");
     }
     t=performance.now();

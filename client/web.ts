@@ -92,7 +92,7 @@ export function bindPinch(node:unknown,update:(distance:number,x:number,y:number
     active=false;
   }
   function touch(e:TouchInput){
-    if(e.touches.length!==2){end(e.touches.length>2);return;}
+    if(e.touches.length!==2){if(active)e.preventDefault();end(false);return;}
     e.preventDefault();
     active=true;
     const a=e.touches[0],b=e.touches[1],r=el.getBoundingClientRect();
@@ -210,4 +210,22 @@ export function bindPrint(node:unknown,read:()=>Promise<Uint8Array>,
     el.removeEventListener("keydown",key);
     clear();
   }};
+}
+
+// React's delegated touch listeners may be passive. Stop native scrolling
+// only once the long press has claimed this single-finger gesture.
+export function bindTextDrag(node:unknown,active:()=>boolean){
+  const el=node as TouchSurface;
+  if(Platform.OS!=="web"||!el?.addEventListener)return;
+  const move=(event:TouchInput)=>{
+    if(event.touches.length===1&&active())event.preventDefault();
+  };
+  el.addEventListener("touchmove",move,{capture:true,passive:false});
+  return ()=>el.removeEventListener("touchmove",move,true);
+}
+
+export function webShare(){
+  if(Platform.OS!=="web")return;
+  const nav=(globalThis as {navigator?:{share?:(data:{text:string})=>Promise<void>}}).navigator;
+  if(nav?.share)return (text:string)=>nav.share!({text});
 }

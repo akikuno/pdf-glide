@@ -6,7 +6,7 @@ import { PinchViewport } from "./pinch";
 import { bindPrint, bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
 import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
-import { FlatList, ScrollView, copyText } from "@getpaseo/plugin/client/ui";
+import { FlatList, ScrollView, Icon, copyText } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData,useQuery,useQueryClient } from "@tanstack/react-query";
 import { memo,useState,useLayoutEffect,useEffect,useMemo,useRef,useCallback } from "react";
 import { View,Text,TextInput,Pressable,Image,ActivityIndicator,PixelRatio,Modal,SafeAreaView,Platform,StatusBar, type FlatList as NativeList, type ScrollView as NativeScroll, type NativeSyntheticEvent,type NativeScrollEvent } from "react-native";
@@ -32,10 +32,10 @@ function rotateBox(b:{x:number;y:number;width:number;height:number},r:number){
   return b;
 }
 const formatError=(e:unknown)=>pdfChanged(e)?"This PDF has changed. Reload the latest version.":e instanceof Error?e.message:String(e);
-function Button({label,accessibilityLabel,onPress,disabled=false,c,primary=false}:{label:string;accessibilityLabel?:string;onPress:()=>void;disabled?:boolean;c:Colors;primary?:boolean}){
+function Button({printer=false,label,accessibilityLabel,onPress,disabled=false,c,primary=false}:{printer?:boolean;label:string;accessibilityLabel?:string;onPress:()=>void;disabled?:boolean;c:Colors;primary?:boolean}){
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel??label} accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
     style={({pressed})=>({minHeight:40,minWidth:40,paddingHorizontal:10,justifyContent:"center",alignItems:"center",borderWidth:1,borderColor:primary?c.accent:c.border,borderRadius:7,backgroundColor:primary?c.accent:c.surface1,opacity:disabled?0.4:pressed?0.7:1})}>
-    <Text style={{fontSize:13,fontWeight:"600",color:primary?c.accentForeground:c.foreground}}>{label}</Text>
+    {printer?(disabled?<ActivityIndicator size="small" color={c.foreground}/>:<Icon name="Printer" size={19} color={c.foreground}/>):<Text style={{fontSize:13,fontWeight:"600",color:primary?c.accentForeground:c.foreground}}>{label}</Text>}
   </Pressable>;
 }
 function Message({text,c,retry,reload}:{text:string;c:Colors;retry?:()=>void;reload?:()=>void}){
@@ -120,7 +120,7 @@ const Page=memo(function Page({index,source,width,height,viewport,x,y,visibleWid
     {visible&&q.data&&!q.isPlaceholderData&&
       <Detail enabled={enabled} source={source} index={index} rotation={rotation} width={width} height={height} previewWidth={q.data.width}
         x={x} y={y} visibleWidth={visibleWidth} visibleHeight={visibleHeight}/>}
-    {visible&&q.data&&<SelectionLayer enabled={enabled} source={source} index={index} width={width} height={height} rotation={rotation}/>}
+    {visible&&q.data&&<SelectionLayer x={x} y={y} visibleWidth={visibleWidth} visibleHeight={visibleHeight} enabled={enabled} source={source} index={index} width={width} height={height} rotation={rotation}/>}
     {q.data&&boxes.map(hit=>hit.boxes.map((box,i)=>{const b=rotateBox(box,rotation);return <View key={hit.start+":"+i} pointerEvents="none" style={{position:"absolute",left:b.x*width,top:b.y*height,width:Math.max(2,b.width*width),height:Math.max(2,b.height*height),backgroundColor:active?.page===index&&active.start===hit.start?"rgba(255,153,38,0.52)":"rgba(255,225,38,0.40)",borderWidth:active?.page===index&&active.start===hit.start?1:0,borderColor:"#dc6900"}}/>;}))}
   </View>;
   return <View style={{height:height+LABEL_HEIGHT+PAGE_GAP,width:viewport,alignItems:"center",paddingBottom:PAGE_GAP}}>
@@ -293,11 +293,34 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   const previousLayout=useRef(layout);
   // Anchor to a page, not a fraction of the whole document: labels and gaps do not scale.
   const pinchAnchor=useRef<{page:number;u:number;v:number;x:number;y:number}|null>(null);
-  function commitPinch(next:number,{x,y}:{x:number;y:number}){
+  // Android can clamp a scroll command to the previous content size.
+  // Repeat it once when the resized content has actually been laid out.
+  const correction=useRef<{width:number;height:number;x:number;y:number;timer:ReturnType<typeof setTimeout>} | null>(null);
+  const cancelCorrection=useCallback(()=>{
+    if(correction.current)clearTimeout(correction.current.timer);
+    correction.current=null;
+  },[]);
+  useEffect(()=>cancelCorrection,[surface,viewport,readingHeight,cancelCorrection]);
+  function applyCorrection(w?:number,h?:number){
+    const c=correction.current;
+    if(!c)return;
+    if(w===undefined||Math.abs(w-c.width)<2)scrollToX(c.x);
+    if(h===undefined||Math.abs(h-c.height)<2)list.current?.scrollToOffset({offset:c.y,animated:false});
+    if(w===undefined)cancelCorrection();
+  }
+  function commitPinch(next:number,{x,y}:{x:number;y:number},end:{x:number;y:number}){
     if(!restored.current)return;
-    const absoluteY=layout.rows[top].offset+fraction.current*layout.rows[top].length+y;
+    cancelCorrection();
+    if(next===zoom){
+      scrollToX(horizontalOffset+x-end.x);
+      const last=layout.rows[layout.rows.length-1];
+      const offset=Math.max(0,Math.min(last.offset+last.length-readingHeight,verticalOffset+y-end.y));
+      list.current?.scrollToOffset({offset,animated:false});
+      return;
+    }
+    const absoluteY=verticalOffset+y;
     const page=indexAt(absoluteY),row=layout.rows[page];
-    pinchAnchor.current={page,x,y,u:(horizontalOffset+x-contentWidth/2)/row.width,
+    pinchAnchor.current={page,x:end.x,y:end.y,u:(horizontalOffset+x-contentWidth/2)/row.width,
       v:(absoluteY-row.offset-LABEL_HEIGHT)/row.height};
     setZoom(next);
   }
@@ -315,7 +338,12 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
     setTop(first);
     setCurrent(first);
     list.current?.scrollToOffset({offset,animated:false});
-    scrollToX(contentWidth/2+anchor.u*row.width-anchor.x);
+    const x=contentWidth/2+anchor.u*row.width-anchor.x;
+    scrollToX(x);
+    if(Platform.OS==="android"){
+      correction.current={width:contentWidth,height:last.offset+last.length,x,y:offset,
+        timer:setTimeout(()=>applyCorrection(),120)};
+    }
   },[layout,contentWidth,readingHeight,indexAt,scrollToX]);
   useEffect(()=>{
     if(!viewport||!readingHeight)return;
@@ -421,8 +449,24 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
     setPrefetch(null);
     setViewport(0);
     setReadingHeight(0);
+    setPanel(null);setMore(false);setSelecting(false);setPinching(false);
     setSurface(surface+1);
   };
+  const [pinching,showPinch]=useState(false);
+  const [selecting,showSelection]=useState(false);
+  // Take the native scroll lock immediately, before React renders the next frame.
+  const locks=useRef({pinch:false,selection:false});
+  const lock=useCallback((kind:"pinch"|"selection",active:boolean)=>{
+    locks.current[kind]=active;
+    if(active)cancelCorrection();
+    if(Platform.OS==="web")return;
+    const props={scrollEnabled:!locks.current.pinch&&!locks.current.selection};
+    horizontal.current?.setNativeProps?.(props);
+    const vertical=list.current?.getNativeScrollRef?.();
+    if(vertical&&"setNativeProps" in vertical)vertical.setNativeProps?.(props);
+  },[cancelCorrection]);
+  const setPinching=useCallback((value:boolean)=>{lock("pinch",value);showPinch(value);},[lock]);
+  const setSelecting=useCallback((value:boolean)=>{lock("selection",value);showSelection(value);},[lock]);
   const compact=viewport<640;
   const printer=useRef<ReturnType<typeof bindPrint>>(undefined);
   const [printState,setPrintState]=useState<"idle"|"loading"|"error"|"fallback">("idle");
@@ -434,7 +478,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
       printer.current=bindPrint(node,()=>file.readBytes(),setPrintState);
     }
   },[file]);
-  const printButton=Platform.OS==="web"&&<Button c={c} label={printState==="loading"?"Loading...":"Print"}
+  const printButton=Platform.OS==="web"&&<Button c={c} printer label="Print"
     accessibilityLabel="Print PDF" disabled={printState==="loading"} onPress={()=>{
       if(printer.current)void printer.current.print();else setPrintState("error");
     }}/>;
@@ -452,7 +496,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   </>;
   const fullscreenButton=<Button c={c} label={fullscreen?"Exit":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>;
   const body=<View ref={printSurface} focusable style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
-    <View style={{padding:8,gap:6,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
+    {!fullscreen&&<View style={{padding:8,gap:6,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
       <View style={{flexDirection:compact?"column":"row",alignItems:compact?"stretch":"center",gap:6}}>
         <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
           <Text style={{color:c.foreground,fontSize:14,fontWeight:"600",marginRight:2}}>{current+1} / {pages.length}</Text>
@@ -485,15 +529,6 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
         <Button c={c} label="Fit page" accessibilityLabel="Fit whole page" onPress={()=>{setPanel(null);setFit("page");setZoom(1);}}/>
         <Button c={c} label="Rotate ↻" accessibilityLabel="Rotate clockwise" onPress={()=>{setPanel(null);setRotation(v=>(v+1)%4);}}/>
       </View>}
-      {printState==="fallback"&&<View style={{flexDirection:"row",alignItems:"center",gap:6,flexWrap:"wrap"}}>
-        <Text style={{flex:1,minWidth:120,color:c.foreground}}>No print dialog? Save the PDF and print it in a PDF viewer.</Text>
-        <Button c={c} label="Save PDF" onPress={()=>printer.current?.save(file.name||"document.pdf")}/>
-        <Button c={c} label="Dismiss" onPress={()=>printer.current?.dismiss()}/>
-      </View>}
-      {printState==="error"&&<View style={{flexDirection:"row",alignItems:"center",gap:6}}>
-        <Text style={{flex:1,color:c.statusDanger}}>Could not start printing. Open the original PDF in a PDF viewer and print from there.</Text>
-        <Button c={c} label="Dismiss" onPress={()=>setPrintState("idle")}/>
-      </View>}
       {showSearch&&<View style={{gap:6}}>
         <View style={{flexDirection:"row",gap:6,alignItems:"center"}}>
           <TextInput autoFocus={readySurface===surface} accessibilityLabel="Search PDF text" placeholder="Search entire document" placeholderTextColor={c.foregroundMuted} style={[input,{flex:1,minWidth:0}]} value={draft} maxLength={300} onChangeText={v=>{setDraft(v);if(request)cancel();}} onSubmitEditing={start} returnKeyType="search"/>
@@ -509,18 +544,27 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
         {searchError&&<Text style={{color:c.statusDanger,fontSize:12}}>{formatError(searchError)}</Text>}
         {!!hits.length&&<Text numberOfLines={2} style={{color:c.foreground,fontSize:12}}>Page {hits[active]?.page+1}: {hits[active]?.snippet}</Text>}
       </View>}
-    </View>
+    </View>}
+      {printState==="fallback"&&<View style={{flexDirection:"row",alignItems:"center",gap:6,flexWrap:"wrap"}}>
+        <Text style={{flex:1,minWidth:120,color:c.foreground}}>No print dialog? Save the PDF and print it in a PDF viewer.</Text>
+        <Button c={c} label="Save PDF" onPress={()=>printer.current?.save(file.name||"document.pdf")}/>
+        <Button c={c} label="Dismiss" onPress={()=>printer.current?.dismiss()}/>
+      </View>}
+      {printState==="error"&&<View style={{flexDirection:"row",alignItems:"center",gap:6}}>
+        <Text style={{flex:1,color:c.statusDanger}}>Could not start printing. Open the original PDF in a PDF viewer and print from there.</Text>
+        <Button c={c} label="Dismiss" onPress={()=>setPrintState("idle")}/>
+      </View>}
     <View ref={wheelSurface} style={{flex:1,minHeight:0}} onLayout={e=>{if(surfaceRef.current===surface)setReadingHeight(Math.floor(e.nativeEvent.layout.height));}}>
-      <HighlightProvider marks={marks} save={next=>{
+      <HighlightProvider pinching={pinching} setSelecting={setSelecting} marks={marks} save={next=>{
         setMarks(next);
         remember({page:top,selected:current,fraction:fraction.current,...positionRef.current,
           annotations:{revision:source.revision,marks:next}});
       }}>
-      {viewport>0&&readingHeight>0&&<PinchViewport width={viewport} height={readingHeight} zoom={zoom} commit={commitPinch}>
-      <ScrollView ref={horizontal} horizontal nestedScrollEnabled style={{flex:1}} contentContainerStyle={{height:readingHeight}}
+      {viewport>0&&readingHeight>0&&<PinchViewport fullscreen={fullscreen} onActive={setPinching} width={viewport} height={readingHeight} zoom={zoom} commit={commitPinch}>
+      <ScrollView onScrollBeginDrag={cancelCorrection} onContentSizeChange={w=>applyCorrection(w,NaN)} scrollEnabled={!selecting&&!pinching} ref={horizontal} horizontal nestedScrollEnabled style={{flex:1}} contentContainerStyle={{height:readingHeight}}
         showsHorizontalScrollIndicator={false} scrollEventThrottle={32} onScroll={e=>{if(surfaceRef.current===surface&&restored.current)setHorizontalOffset(e.nativeEvent.contentOffset.x);}}>
         <View style={{width:contentWidth,height:readingHeight,flexShrink:0}}>
-          <FlatList ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialScrollIndex={indexAt(Math.min(layout.rows[restoreTarget.current.page].offset,Math.max(0,(layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length)-readingHeight)))} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
+          <FlatList onScrollBeginDrag={cancelCorrection} onContentSizeChange={(_,h)=>applyCorrection(NaN,h)} scrollEnabled={!selecting&&!pinching} ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialScrollIndex={indexAt(Math.min(layout.rows[restoreTarget.current.page].offset,Math.max(0,(layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length)-readingHeight)))} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
             nestedScrollEnabled keyboardShouldPersistTaps="handled" onScroll={scroll} getItemLayout={(_,index)=>({index,offset:layout.rows[index].offset,length:layout.rows[index].length})}
             renderItem={({item})=><Page index={item} source={source} width={layout.rows[item].width} height={layout.rows[item].height} rotation={rotation} viewport={contentWidth} c={c} restorePreview={surface>0&&readySurface!==surface}
               x={horizontalOffset-(contentWidth-layout.rows[item].width)/2} y={verticalOffset-layout.rows[item].offset-LABEL_HEIGHT}
@@ -539,13 +583,13 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
           renderItem={({item})=><Thumbnail c={c} source={source} index={item} page={pages[item]} go={p=>{setPanel(null);go(p);}}/>}/>}
       </View>}
     </View>
+    {fullscreen&&<View style={{position:"absolute",top:8,right:10,zIndex:10,opacity:0.9}}>{fullscreenButton}</View>}
     {viewport>0&&<HorizontalBar c={c} viewport={viewport} contentWidth={contentWidth} offset={horizontalOffset} scrollTo={scrollToX}/>}
   </View>;
   if(!fullscreen)return body;
   // On modern Android, edge-to-edge can place the modal behind system bars
   // even when statusBarTranslucent is false. Android's legacy SafeAreaView
   // does not reliably supply insets; reserve a conservative top clearance.
-  // Keep the compact full-screen toggle at the right of the second row as an independent safeguard.
   const android=Platform.OS==="android";
   const modalStyle={flex:1,minHeight:0,backgroundColor:c.surface0};
   return <Modal visible animationType="none" presentationStyle="fullScreen" statusBarTranslucent={false} navigationBarTranslucent={false} onRequestClose={()=>changeSurface(false)} supportedOrientations={["portrait","portrait-upside-down","landscape-left","landscape-right"]}>

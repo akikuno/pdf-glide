@@ -2,12 +2,12 @@
 import {useEffect,useMemo,useRef} from "react";
 import {View,Platform,type GestureResponderEvent} from "react-native";
 import {useRpc} from "@getpaseo/plugin/client";
-import {useSelection,type Mark} from "./highlights";
+import {useSelection,TouchMenu,type Mark} from "./highlights";
 import {useQuery} from "@tanstack/react-query";
 import {selectionRpc} from "../shared/rpc";
-import {bindSelection} from "./web";
+import {bindSelection,bindTextDrag} from "./web";
 
-type Props={source:{workspaceId:string;path:string;revision:string};index:number;width:number;height:number;rotation:number};
+type Props={x:number;y:number;visibleWidth:number;visibleHeight:number;source:{workspaceId:string;path:string;revision:string};index:number;width:number;height:number;rotation:number};
 export function SelectionLayer({enabled,...props}:Props&{enabled:boolean}){
   const {source,index}=props;
   const fetch=useRpc(selectionRpc);
@@ -17,9 +17,9 @@ export function SelectionLayer({enabled,...props}:Props&{enabled:boolean}){
   // Keep existing selection and highlights visible while a fling pauses new RPCs.
   return q.data?.glyphs.length?<Overlay {...props} glyphs={q.data.glyphs}/>:null;
 }
-function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[]}){
+function Overlay({index:page,width,height,rotation,glyphs,x:viewX,y:viewY,visibleWidth,visibleHeight}:Props&{glyphs:number[]}){
   const node=useRef<View>(null);
-  const {marks,selected,select,copy}=useSelection();
+  const {marks,selected,select,copy,setSelecting,pinching}=useSelection();
   const range=selected?.page===page?selected:null;
   const pageMarks=useMemo(()=>marks.filter(m=>m.page===page),[marks,page]);
   const latest=useRef({range,copy});
@@ -44,11 +44,11 @@ function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[
     }
     return index;
   }
-  function choose(a:number,b:number,pending=false,dragging=false){
+  function choose(a:number,b:number,mobile=false,dragging=false){
     const lo=Math.min(a,b),hi=Math.max(a,b);
     if(lo<0){select(null);return;}
     const text=dragging?"":chars.slice(lo,hi+1).map(c=>c.s).join("").replace(/\r\n?/g,"\n");
-    select({page,lo,hi,text,pending,dragging});
+    select({page,lo,hi,text,touch:mobile,dragging});
   }
   function marked(i:number){
     return pageMarks.find(m=>i>=m.lo&&i<=m.hi);
@@ -60,46 +60,87 @@ function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[
       else choose(a,b,false,!done);
     },()=>latest.current.range&&latest.current.copy()),[chars,pageMarks,select,width,height]);
 
-  // Observe touches without taking the scroll or pinch responder. A second finger
-  // or movement cancels the timer; the end point can be tapped after scrolling.
-  const touch=useRef<{x:number;y:number;timer:ReturnType<typeof setTimeout>;held:boolean}|null>(null);
-  function cancel(){
-    if(touch.current)clearTimeout(touch.current.timer);
+  // Use the initial local coordinate plus screen deltas. No asynchronous
+  // measurement is needed while the finger moves.
+  type Touch={x:number;y:number;left:number;top:number;timer:ReturnType<typeof setTimeout>;
+    anchor:number;lo:number;hi:number;end:number};
+  const touch=useRef<Touch|null>(null);
+  function release(){
+    const t=touch.current;
+    if(!t)return;
+    clearTimeout(t.timer);
     touch.current=null;
+    if(t.anchor>=0)setSelecting(false);
+    return t;
+  }
+  function cancel(){
+    const t=release();
+    if(t&&t.anchor>=0)select(null);
   }
   useEffect(()=>cancel,[chars]);
-  function at(x:number,y:number,held:boolean){
-    node.current?.measureInWindow((left,top)=>{
-      if(!node.current)return;
-      const i=nearest(x-left,y-top);
-      const current=latest.current.range;
-      const hit=marked(i);
-      if(i<0)select(null);
-      else if(held)choose(i,i,true);
-      else if(current?.pending)choose(current.lo,i);
-      else if(hit)choose(hit.lo,hit.hi);
-      else select(null);
-    });
+  useEffect(()=>bindTextDrag(node.current,()=>!!touch.current&&touch.current.anchor>=0),[]);
+  function word(i:number){
+    const letter=(n:number)=>/^[A-Za-z0-9_]$/.test(chars[n]?.s??"");
+    const part=(n:number)=>letter(n)||(/^[\u2019'-]$/.test(chars[n]?.s??"")&&letter(n-1)&&letter(n+1));
+    let lo=i,hi=i;
+    if(part(i)){
+      while(part(lo-1))lo--;
+      while(part(hi+1))hi++;
+    }
+    return {lo,hi};
   }
   function start(e:GestureResponderEvent){
     cancel();
     const points=e.nativeEvent.touches;
     if(points.length!==1)return;
-    const {pageX:x,pageY:y}=points[0];
-    touch.current={x,y,held:false,timer:setTimeout(()=>{
-      if(!touch.current)return;
-      touch.current.held=true;
-      at(x,y,true);
-    },420)};
+    const {pageX:x,pageY:y,locationX:left,locationY:top}=points[0];
+    const timer=setTimeout(()=>{
+      const t=touch.current;
+      if(!t||t.timer!==timer)return;
+      const i=nearest(t.left,t.top);
+      if(i<0)return;
+      const {lo,hi}=word(i);
+      Object.assign(t,{anchor:i,end:i,lo,hi});
+      setSelecting(true);
+      choose(lo,hi,true,true);
+    },300);
+    const state=touch.current={x,y,left,top,timer,anchor:-1,end:-1,lo:-1,hi:-1};
+    if(!Number.isFinite(left)||!Number.isFinite(top)){
+      node.current?.measureInWindow((l,t)=>{
+        if(touch.current===state){state.left=x-l;state.top=y-t;}
+      });
+    }
   }
   function move(e:GestureResponderEvent){
     const t=touch.current,points=e.nativeEvent.touches;
-    if(t&&(points.length!==1||Math.hypot(points[0].pageX-t.x,points[0].pageY-t.y)>9))cancel();
+    if(!t)return;
+    if(points.length!==1){cancel();return;}
+    const dx=points[0].pageX-t.x,dy=points[0].pageY-t.y;
+    if(t.anchor<0){
+      if(Math.hypot(dx,dy)>9)cancel();
+      return;
+    }
+    const i=nearest(t.left+dx,t.top+dy,false);
+    if(i<0||i===t.end)return;
+    t.end=i;
+    choose(Math.min(t.lo,i),Math.max(t.hi,i),true,true);
   }
   function end(e:GestureResponderEvent){
-    const t=touch.current;
-    cancel();
-    if(t&&!t.held&&e.nativeEvent.touches.length===0)at(t.x,t.y,false);
+    if(e.nativeEvent.touches.length){cancel();return;}
+    const t=release();
+    if(!t)return;
+    if(t.anchor>=0){
+      choose(Math.min(t.lo,t.end),Math.max(t.hi,t.end),true);
+      return;
+    }
+    // A quick tap can finish before the initial web measurement returns.
+    node.current?.measureInWindow((left,top)=>{
+      if(!node.current||touch.current)return;
+      const i=nearest(t.x-left,t.y-top);
+      const hit=marked(i);
+      if(hit)choose(hit.lo,hit.hi,true);
+      else select(null);
+    });
   }
   // Merge adjacent glyphs on each line and redraw from indices after rotation.
   function strips(m:Mark){
@@ -115,12 +156,83 @@ function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[
     return rows;
   }
   const yellow=useMemo(()=>pageMarks.flatMap(strips),[pageMarks,chars]);
-  const surfaceStyle={width,height,...(Platform.OS==="web"?{cursor:"text",userSelect:"none",WebkitTouchCallout:"none"}:{})};
+  const adjustment=useRef<{fixed:number;moving:number;x:number;y:number;dx:number;dy:number;original:typeof range}|null>(null);
+  function finishHandle(cancelled:boolean){
+    const t=adjustment.current;
+    if(!t)return;
+    adjustment.current=null;
+    setSelecting(false);
+    if(cancelled)select(t.original);
+    else choose(t.fixed,t.moving,true);
+  }
+  useEffect(()=>()=>finishHandle(true),[chars]);
+  // A second finger on a margin can miss the original text surface.
+  useEffect(()=>{
+    if(pinching){cancel();finishHandle(true);}
+  },[pinching]);
+  function handle(first:boolean){
+    if(!range?.touch)return null;
+    const index=first?range.lo:range.hi,c=chars[index];
+    if(!c)return null;
+    const edge=first?c.l:c.r;
+    const left=Math.max(0,Math.min(width-36,edge+(first?-31:-5)));
+    const top=Math.max(0,Math.min(height-36,c.b-2));
+    function begin(e:GestureResponderEvent){
+      const points=e.nativeEvent.touches;
+      if(points.length!==1||!range){finishHandle(true);return;}
+      const p=points[0];
+      // Preserve the finger-to-text offset, including when the handle is
+      // clamped against the page edge. Keep the opposite character fixed.
+      adjustment.current={fixed:first?range.hi:range.lo,moving:index,x:p.pageX,y:p.pageY,
+        dx:(c.l+c.r)/2,dy:(c.t+c.b)/2,original:range};
+      setSelecting(true);
+      choose(range.lo,range.hi,true,true);
+    }
+    function adjust(e:GestureResponderEvent){
+      const t=adjustment.current,points=e.nativeEvent.touches;
+      if(!t)return;
+      if(points.length!==1){finishHandle(true);return;}
+      const i=nearest(t.dx+points[0].pageX-t.x,t.dy+points[0].pageY-t.y,false);
+      if(i<0||i===t.moving)return;
+      t.moving=i;
+      choose(t.fixed,i,true,true);
+    }
+    return <View key={first?"start":"end"} testID={first?"selection-start":"selection-end"}
+      accessibilityLabel={first?"Selection start":"Selection end"}
+      onStartShouldSetResponder={e=>e.nativeEvent.touches.length===1}
+      onResponderTerminationRequest={e=>e.nativeEvent.touches.length!==1}
+      onResponderTerminate={()=>finishHandle(true)}
+      onTouchStart={begin} onTouchMove={adjust} onTouchEnd={()=>finishHandle(false)} onTouchCancel={()=>finishHandle(true)}
+      style={{position:"absolute",left,top,width:36,height:36,...(Platform.OS==="web"?{touchAction:"none" as const}:{})}}>
+      <View pointerEvents="none" style={{position:"absolute",left:edge-left-1,top:c.t-top,width:2,height:Math.max(2,c.b-c.t),backgroundColor:"#087e80"}}/>
+      <View pointerEvents="none" style={{position:"absolute",top:Math.min(16,c.b-top),left:Math.min(16,Math.max(0,edge-left-(first?20:0))),
+        width:20,height:20,borderRadius:10,borderTopRightRadius:first?0:10,borderTopLeftRadius:first?10:0,backgroundColor:"#087e80"}}/>
+    </View>;
+  }
+  const rows=range?strips(range):[];
+  function menu(){
+    if(!range?.touch||range.dragging||!rows.length)return null;
+    const l=Math.max(0,viewX),r=Math.min(width,viewX+visibleWidth);
+    const t=Math.max(0,viewY),b=Math.min(height,viewY+visibleHeight);
+    const visible=rows.filter(row=>row.b>t&&row.t<b&&row.r>l&&row.l<r);
+    if(!visible.length||b-t<44)return null;
+    const anchor=visible[0],w=Math.min(254,r-l);
+    const left=Math.max(l,Math.min(r-w,(anchor.l+anchor.r-w)/2));
+    const above=Math.min(...visible.map(row=>row.t))-52;
+    const below=Math.max(...visible.map(row=>row.b))+32;
+    const top=above>=t?above:below+44<=b?below:b-44;
+    // Keep the initial touch target mounted throughout the pinch.
+    return <View style={{position:"absolute",top,left,width:w,opacity:pinching?0:1}}>
+      <TouchMenu available={w} all={()=>choose(0,chars.length-1,true)}/>
+    </View>;
+  }
+  const surfaceStyle={width,height,...(Platform.OS==="web"?{touchAction:"pan-x pan-y",cursor:"text",userSelect:"none",WebkitTouchCallout:"none"}:{})};
   return <View style={{position:"absolute",top:0,left:0,width,height}}>
     <View ref={node} collapsable={false} tabIndex={-1} accessibilityLabel="Select PDF text"
       onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={cancel}
       style={surfaceStyle as import("react-native").ViewStyle}/>
     {yellow.map((s,i)=><View key={"m"+i} testID="pdf-highlight" pointerEvents="none" style={{position:"absolute",left:s.l,top:s.t,width:s.r-s.l,height:s.b-s.t,backgroundColor:"rgba(255,207,24,0.46)"}}/>)}
-    {range&&strips(range).map((s,i)=><View key={i} pointerEvents="none" style={{position:"absolute",left:s.l,top:s.t,width:s.r-s.l,height:s.b-s.t,backgroundColor:"rgba(39,136,255,0.34)"}}/>)}
+    {rows.map((s,i)=><View key={i} testID="pdf-selection" pointerEvents="none" style={{position:"absolute",left:s.l,top:s.t,width:s.r-s.l,height:s.b-s.t,backgroundColor:range?.touch?"rgba(26,164,155,0.30)":"rgba(39,136,255,0.34)"}}/>)}
+    {handle(true)}{handle(false)}{menu()}
   </View>;
 }

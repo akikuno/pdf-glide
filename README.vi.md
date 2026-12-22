@@ -64,7 +64,7 @@ Không cần cài plugin riêng trên iPhone và Android. Kết nối ứng dụ
 | --- | --- |
 | Find / Search | Nhập từ khóa và tìm kiếm toàn bộ tài liệu; số kết quả tăng lên trong quá trình tìm kiếm. |
 | ‹ / › | Kết quả trước / tiếp theo |
-| Print / Ctrl+P / Cmd+P | In PDF gốc trên máy tính hoặc web. Trên màn hình hẹp, mở ⋯. Nếu hộp thoại in không hiện, chọn Save PDF. Không bao gồm phần tô sáng trong trình xem. |
+| 🖨 / Ctrl+P / Cmd+P | In PDF gốc trên máy tính hoặc web. Trên màn hình hẹp, mở ⋯. Nếu hộp thoại in không hiện, chọn Save PDF. Không bao gồm phần tô sáng trong trình xem. |
 | Go | Chuyển đến trang đã nhập |
 | Fit | Hiển thị vừa chiều rộng trang |
 | − / + | Thu phóng; khi phóng to, dùng thanh cuộn ngang chung ở phía dưới. |
@@ -102,7 +102,7 @@ Các bài kiểm thử kết xuất PDF tổng hợp bằng PDFium và kiểm tr
 - Tìm kiếm dựa trên lớp văn bản của PDF, không có OCR. Không thể tìm kiếm PDF quét chỉ gồm ảnh; không hỗ trợ mở PDF mã hóa hoặc được bảo vệ bằng mật khẩu.
 - Mỗi lượt tìm kiếm quét toàn bộ các trang và đếm tất cả kết quả, nhưng chỉ 3.000 kết quả đầu tiên có thể hiển thị, điều hướng và tô sáng. Thứ tự văn bản và ánh xạ ký tự bên trong PDF có thể ảnh hưởng đến kết quả; vị trí tô sáng có thể sai lệch trong một số PDF đặc biệt.
 - Một số PDF không nhúng phông chữ tiếng Nhật sử dụng phông chữ có sẵn trên máy chủ daemon (ví dụ: MS Gothic, Yu Gothic, Meiryo, Noto Sans CJK). Không tải thêm phông chữ; văn bản vẫn có thể không hiển thị nếu thiếu phông chữ hoặc thông tin phông chữ chỉ nằm trong đối tượng nén.
-- Mục lục chỉ xuất hiện khi PDF có dấu trang nhúng. Nhấn giữ ký tự đầu và chạm vào ký tự cuối để sao chép hoặc tô sáng. Không hỗ trợ tương tác với liên kết, OCR hay chỉnh sửa chú thích; có thể chọn và sao chép văn bản trang hiện tại trong bảng Text. Vị trí đọc được lưu trong ứng dụng khách và trạng thái tab Paseo, không sửa đổi tệp PDF.
+- Mục lục chỉ xuất hiện khi PDF có dấu trang nhúng. Nhấn giữ rồi kéo ngang hoặc qua nhiều dòng trên cùng trang, rồi kéo hai đầu để điều chỉnh vùng chọn để sao chép hoặc tô sáng. Không hỗ trợ tương tác với liên kết, OCR hay chỉnh sửa chú thích; có thể chọn và sao chép văn bản trang hiện tại trong bảng Text. Vị trí đọc được lưu trong ứng dụng khách và trạng thái tab Paseo, không sửa đổi tệp PDF.
 - Các trang có nhiều ảnh có thể dùng JPEG để giảm dung lượng truyền tải, dẫn đến giảm chất lượng một số chi tiết. Tách hai ngón tay để phóng to hoặc chụm lại để thu nhỏ.
 
 ## Giấy phép
