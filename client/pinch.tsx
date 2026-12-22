@@ -1,5 +1,6 @@
 ﻿import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
 import {View,Platform,type GestureResponderEvent} from "react-native";
+import {clampZoom} from "./zoom";
 import {bindPinch} from "./web";
 
 type Center={x:number;y:number};
@@ -21,7 +22,7 @@ export function PinchViewport({width,height,zoom,children,commit}:Props){
       return;
     }
     const g=gesture.current;
-    const next=Math.min(2.5,Math.max(1,Math.round(zoom*distance/g.distance*100)/100));
+    const next=clampZoom(zoom*distance/g.distance);
     if(next!==g.zoom){
       gesture.current={...g,zoom:next};
       setPreview(gesture.current);

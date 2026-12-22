@@ -79,8 +79,8 @@ try {
         const layer=preview.getByLabel("Select PDF text").first();
         await layer.waitFor();
         const plus=preview.getByRole("button",{name:"Zoom in",exact:true});
-        await plus.click();await plus.click();await plus.click();
-        await preview.getByText("250%",{exact:true}).waitFor();
+        for(let i=0;i<4;i++)await plus.click();
+        await preview.getByText("200%",{exact:true}).waitFor();
         const t=performance.now();
         if(version==="candidate")await preview.waitForFunction(()=>{
           const tiles=[...document.querySelectorAll('[data-testid="pdf-detail"] img')];
@@ -220,7 +220,13 @@ try {
     assert.equal(await send(layer,true,100),false);
     assert.equal(await send(layer,false,-100),true);
     assert.equal(await send(button(page,"Zoom in"),true,-100),true);
-    await show("Fit width");
+    await show("90%");
+    for(let i=0;i<6;i++)await send(layer,true,100);
+    await show("50%");
+    assert.ok(await button(page,"Zoom out").isDisabled());
+    await button(page,"Zoom in").click();await show("75%");
+    await button(page,"Zoom out").click();await show("50%");
+    await button(page,"Fit page to width").click();await show("Fit width");
     await button(page,"Enter full screen").click();
     await button(page,"Exit full screen").waitFor();
     await layer.waitFor();
@@ -228,16 +234,17 @@ try {
     await layer.evaluate(el=>{
       for(let i=0;i<18;i++)el.dispatchEvent(new WheelEvent("wheel",{ctrlKey:true,deltaY:-100,bubbles:true,cancelable:true}));
     });
-    await show("250%");
-    await roll(120);await show("240%");
+    await show("200%");
+    assert.ok(await button(page,"Zoom in").isDisabled());
+    await roll(120);await show("190%");
     await button(page,"Exit full screen").click();
     await button(page,"Enter full screen").waitFor();
     await layer.waitFor();
-    await roll(120);await show("230%");
+    await roll(120);await show("180%");
     const before=await layer.boundingBox();
     await page.mouse.wheel(0,140);
     await page.waitForFunction(y=>document.querySelector('[aria-label="Select PDF text"]').getBoundingClientRect().y<y,before.y);
-    await show("230%");
+    await show("180%");
     await page.close();
     console.log("Ctrl+wheel passed: normal, full screen, limits, toolbar, plain scroll");
   }
@@ -278,6 +285,10 @@ try {
       const back=await image.boundingBox();
       assert.ok(Math.abs(back.width-start.width)<2);
       assert.ok(Math.abs(back.y-start.y)<4);
+      await pinch(60,20);
+      assert.ok(Math.abs((await image.boundingBox()).width/start.width-.5)<.02);
+      await button(page,"Fit page to width").click();
+      await page.waitForTimeout(350);
       await fire("touchStart",pair(40));
       await fire("touchMove",pair(65));
       await fire("touchCancel",[]);
@@ -301,8 +312,8 @@ try {
     await page.goto(url+"?ios=1"+(fault?"&failDetail=1":""));
     await checkPage(page,1);
     const plus=button(page,"Zoom in"),minus=button(page,"Zoom out");
-    await plus.click();await plus.click();await plus.click();
-    await page.getByText("250%",{exact:true}).waitFor();
+    for(let i=0;i<4;i++)await plus.click();
+    await page.getByText("200%",{exact:true}).waitFor();
     if(fault)await page.waitForFunction(()=>window.detailFault);
     else await page.getByTestId("pdf-detail").first().waitFor();
     for(let i=0;i<3;i++){
@@ -341,8 +352,8 @@ try {
     await page.getByLabel("Select PDF text").first().waitFor();
     await page.waitForTimeout(800);
     assert.deepEqual(selection,[0],"offscreen preview should not fetch glyphs");
-    for(let i=0;i<3;i++)await button(page,"Zoom in").click();
-    await page.getByText("250%",{exact:true}).waitFor();
+    for(let i=0;i<4;i++)await button(page,"Zoom in").click();
+    await page.getByText("200%",{exact:true}).waitFor();
     await waitTiles(4);
     await page.waitForTimeout(3100);
     requests.length=0;
@@ -436,6 +447,8 @@ try {
     await button(page,"Next match").click();
     await checkPage(page,8);
     await page.getByText("2 / 2",{exact:true}).waitFor({state:"visible"});
+    await button(page,"Zoom in").click();
+    await page.getByText("125%",{exact:true}).waitFor();
     await button(page,"Zoom in").click();
     await page.getByText("150%",{exact:true}).waitFor({state:"visible"});
     await page.waitForTimeout(300);

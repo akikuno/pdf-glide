@@ -11,7 +11,7 @@ Bảng xem tệp chuyên dụng cho PDF trong [Paseo](https://github.com/getpase
 ## Tính năng
 
 - Tìm kiếm trên mọi trang PDF, không phân biệt chữ hoa và chữ thường, kể cả cụm từ chứa khoảng trắng hoặc ngắt dòng. Hiển thị số kết quả, phần được tô sáng, số trang và đoạn trích; di chuyển giữa các kết quả.
-- Cuộn dọc liên tục giữa các trang, chuyển đến trang chỉ định, hiển thị vừa chiều rộng, thu phóng (100–250%) và dùng chung thanh cuộn ngang khi phóng to.
+- Cuộn dọc liên tục giữa các trang, chuyển đến trang chỉ định, hiển thị vừa chiều rộng, thu phóng (50–200%) và dùng chung thanh cuộn ngang khi phóng to.
 - Tải mục lục tài liệu (dấu trang PDF), hình thu nhỏ của trang và văn bản có thể chọn hoặc sao chép khi cần.
 - Hiển thị vừa cả trang, xoay theo bước 90°, khôi phục vị trí đọc, mức thu phóng, góc xoay và vị trí cuộn ngang khi tải lại.
 - Bật hoặc tắt chế độ toàn màn hình trong Paseo bằng một nút; thoát bằng phím Esc trên máy tính/web hoặc thao tác quay lại trên Android.

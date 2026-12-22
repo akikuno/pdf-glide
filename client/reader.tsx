@@ -1,6 +1,7 @@
 import { Recovery, pdfChanged, useRecovery } from "./recovery";
 import { HighlightProvider, readAnnotations, type Annotations, type Mark } from "./highlights";
 import { Detail } from "./detail";
+import { MIN_ZOOM, MAX_ZOOM, BUTTON_STEP, clampZoom } from "./zoom";
 import { PinchViewport } from "./pinch";
 import { bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
@@ -22,7 +23,7 @@ let openSequence = 0;
 function readPosition(value:unknown):ReadingPosition {
   const p=value as Partial<ReadingPosition>|null;
   const number=(n:unknown,min:number,max:number,fallback:number)=>typeof n==="number"&&Number.isFinite(n)?Math.min(max,Math.max(min,n)):fallback;
-  return {annotations:readAnnotations(p?.annotations),page:Math.floor(number(p?.page,0,2999,0)),selected:Math.floor(number(p?.selected??p?.page,0,2999,0)),fraction:number(p?.fraction,0,1,0),zoom:number(p?.zoom,1,2.5,1),fit:p?.fit==="page"?"page":"width",rotation:Math.floor(number(p?.rotation,0,3,0)),x:number(p?.x,0,5000,0)};
+  return {annotations:readAnnotations(p?.annotations),page:Math.floor(number(p?.page,0,2999,0)),selected:Math.floor(number(p?.selected??p?.page,0,2999,0)),fraction:number(p?.fraction,0,1,0),zoom:number(p?.zoom,MIN_ZOOM,MAX_ZOOM,1),fit:p?.fit==="page"?"page":"width",rotation:Math.floor(number(p?.rotation,0,3,0)),x:number(p?.x,0,5000,0)};
 }
 function rotateBox(b:{x:number;y:number;width:number;height:number},r:number){
   if(r===1)return {x:1-b.y-b.height,y:b.x,width:b.height,height:b.width};
@@ -225,7 +226,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   const wheelSurface=useCallback((node:View|null)=>{
     detachWheel.current?.();
     detachWheel.current=node&&!panel?bindWheelZoom(node,direction=>{
-      setZoom(value=>Math.max(10,Math.min(25,Math.round(value*10)+direction))/10);
+      setZoom(value=>clampZoom(value+direction/10));
     }):undefined;
   },[panel]);
   const [current,setCurrent]=useState(saved.selected);
@@ -425,9 +426,9 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
   const compact=viewport<640;
   const input={height:40,borderColor:c.border,borderRadius:7,borderWidth:1,color:c.foreground,backgroundColor:c.surface1,paddingHorizontal:10,fontSize:14};
   const zoomControls=<>
-    <Button c={c} label="−" accessibilityLabel="Zoom out" disabled={zoom<=1} onPress={()=>setZoom(v=>Math.max(1,v-0.5))}/>
+    <Button c={c} label="−" accessibilityLabel="Zoom out" disabled={zoom<=MIN_ZOOM} onPress={()=>setZoom(v=>clampZoom(v-BUTTON_STEP))}/>
     <Button c={c} label={zoom===1?(fit==="width"?"Fit width":"Fit page"):Math.round(zoom*100)+"%"} accessibilityLabel="Fit page to width" onPress={()=>{setFit("width");setZoom(1);}}/>
-    <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=2.5} onPress={()=>setZoom(v=>Math.min(2.5,v+0.5))}/>
+    <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=MAX_ZOOM} onPress={()=>setZoom(v=>clampZoom(v+BUTTON_STEP))}/>
   </>;
   const documentControls=<>
     <Button c={c} label="Find" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else setShowSearch(true);}}/>
