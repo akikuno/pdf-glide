@@ -37,6 +37,7 @@ try {
   const stats={open:0,search:0,page:0};
   server=createServer(async(req,res)=>{
     try{
+      if(req.url==="/original.pdf")return res.end(await readFile(join(dir,"fixture.pdf")));
       if(req.url==="/bundle.js"){res.setHeader("Content-Type","text/javascript");return res.end(bundle);}
       if(req.url==="/rpc"){
         let body="";for await(const chunk of req)body+=chunk;
@@ -417,6 +418,49 @@ try {
     assert.equal(opens,persistent?3:2);
     if(!persistent)assert.equal(revisions.size,2);
     console.log("PDF revision recovery passed",{persistent,opens});
+    await page.close();
+  }
+  if(engine===chromium){
+    const page=await browser.newPage({viewport:{width:1200,height:900}});
+    page.setDefaultTimeout(5000);
+    await page.addInitScript(()=>{
+      window.printJobs=[];
+      // Keep Chrome's PDF viewer and its actual source. Intercept only the print dialog.
+      document.addEventListener("load",event=>{
+        const el=event.target;
+        if(el instanceof HTMLIFrameElement&&el.title==="PDF print preview"){
+          el.contentWindow.print=()=>window.printJobs.push(el.src);
+        }
+      },true);
+    });
+    await page.goto(url);
+    await checkPage(page,1);
+    await button(page,"More PDF tools").click();
+    const print=button(page,"Print PDF");
+    await page.route("**/original.pdf",r=>r.abort(),{times:1});
+    await print.click();
+    await button(page,"Dismiss").click();
+    await print.click();
+    await page.waitForFunction(()=>window.printJobs.length===1);
+    const bytes=await page.evaluate(async()=>Array.from(new Uint8Array(await (await fetch(window.printJobs[0])).arrayBuffer())));
+    assert.deepEqual(Buffer.from(bytes),await readFile(join(dir,"fixture.pdf")));
+    const download=page.waitForEvent("download");
+    await button(page,"Save PDF").click();
+    const saved=await download;
+    assert.deepEqual(await readFile(await saved.path()),await readFile(join(dir,"fixture.pdf")));
+    await saved.delete();
+    await print.focus();
+    await page.keyboard.press("Control+p");
+    await page.waitForFunction(()=>window.printJobs.length===2);
+    assert.equal(await page.locator("iframe").count(),1);
+    await button(page,"Enter full screen").click();
+    await button(page,"Exit full screen").waitFor();
+    await page.getByRole("dialog").getByRole("button",{name:"Print PDF"}).focus();
+    await page.keyboard.press("Meta+p");
+    await page.waitForFunction(()=>window.printJobs.length===3);
+    await button(page,"Exit full screen").click();
+    await page.waitForFunction(()=>!document.querySelector("iframe"));
+    console.log("Original PDF print, retry, shortcuts and cleanup passed");
     await page.close();
   }
   const checkCompactToggle=async(page,name,container)=>{

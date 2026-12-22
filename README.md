@@ -66,6 +66,7 @@ On iPhone and Android, no separate plugin installation is needed. Connect the mo
 | --- | --- |
 | Find / Search | Enter a query and search the entire document; the count increases as the search progresses. |
 | ‹ / › | Previous / next match |
+| Print / Ctrl+P / Cmd+P | Print the original PDF on desktop or web. On narrow screens, open ⋯. If the dialog does not appear, choose Save PDF. Viewer highlights are not included. |
 | Go | Jump to the entered page |
 | Fit | Fit to page width |
 | Pinch | Spread two fingers on a page to zoom in, pinch to zoom out (50–200%). Scroll with one finger. |

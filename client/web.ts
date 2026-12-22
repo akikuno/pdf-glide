@@ -103,3 +103,111 @@ export function bindPinch(node:unknown,update:(distance:number,x:number,y:number
   for(const [name,handler] of Object.entries(events))el.addEventListener(name,handler,{capture:true,passive:false});
   return ()=>{for(const [name,handler] of Object.entries(events))el.removeEventListener(name,handler,true);};
 }
+
+interface PrintFrame {
+  src:string;
+  title:string;
+  tabIndex:number;
+  style:{cssText:string};
+  onload:(()=>void)|null;
+  onerror:(()=>void)|null;
+  contentWindow:{print():void}|null;
+  remove():void;
+}
+type PrintSurface=Surface & {ownerDocument:{
+  defaultView:{navigator:{pdfViewerEnabled?:boolean};URL:typeof URL;Blob:typeof Blob};
+  createElement(name:"iframe"):PrintFrame;
+  createElement(name:"a"):{href:string;download:string;click():void};
+  body:{appendChild(frame:PrintFrame):void};
+}};
+
+// Keep the shortcut local to the focused reader, including its modal.
+export function bindPrint(node:unknown,read:()=>Promise<Uint8Array>,
+  status:(state:"idle"|"loading"|"error"|"fallback")=>void){
+  const el=node as PrintSurface;
+  if(Platform.OS!=="web"||!el?.ownerDocument)return;
+  const doc=el.ownerDocument,host=doc.defaultView;
+  let disposed=false,busy=false;
+  let frame:PrintFrame|undefined,url:string|undefined,timer:ReturnType<typeof setTimeout>|undefined;
+  function clear(){
+    clearTimeout(timer);
+    if(frame){
+      frame.onload=frame.onerror=null;
+      frame.remove();
+      frame=undefined;
+    }
+    if(url)host.URL.revokeObjectURL(url);
+    url=undefined;
+  }
+  function failure(){
+    if(url){
+      // Prevent a late load from opening a dialog after the timeout.
+      if(frame){frame.onload=frame.onerror=null;frame.remove();frame=undefined;}
+      fallback();return;
+    }
+    clear();
+    busy=false;
+    if(!disposed)status("error");
+  }
+  function fallback(){
+    clearTimeout(timer);
+    busy=false;
+    status("fallback");
+    timer=setTimeout(dismiss,120000);
+  }
+  function dismiss(){
+    clear();
+    if(!disposed)status("idle");
+  }
+  function save(name:string){
+    if(!url||disposed)return;
+    const a=doc.createElement("a");
+    a.download=name;
+    a.href=url;
+    a.click();
+  }
+  async function print(){
+    if(busy||disposed)return;
+    busy=true;
+    clear();
+    status("loading");
+    try{
+      const bytes=await read();
+      if(disposed)return;
+      if(!String.fromCharCode(...bytes.subarray(0,1024)).includes("%PDF-"))throw Error("Invalid PDF");
+      url=host.URL.createObjectURL(new host.Blob([bytes],{type:"application/pdf"}));
+      if(host.navigator.pdfViewerEnabled===false){fallback();return;}
+      const target=frame=doc.createElement("iframe");
+      target.title="PDF print preview";
+      target.tabIndex=-1;
+      target.style.cssText="position:fixed;left:-10000px;top:0;width:800px;height:1000px;border:0;pointer-events:none";
+      target.onerror=failure;
+      target.onload=()=>{
+        if(disposed||frame!==target)return;
+        target.onload=target.onerror=null;
+        clearTimeout(timer);
+        try{
+          if(!target.contentWindow)throw Error("No print frame");
+          target.contentWindow.print();
+          // Some viewers return while the print preview is still reading the PDF.
+          if(disposed)return;
+          fallback();
+        }catch{failure();}
+      };
+      timer=setTimeout(failure,30000);
+      target.src=url;
+      doc.body.appendChild(target);
+    }catch{failure();}
+  }
+  function key(e:Key & {altKey:boolean;shiftKey:boolean;repeat:boolean}){
+    if(!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||e.key.toLowerCase()!=="p")return;
+    e.preventDefault();e.stopPropagation();
+    if(!e.repeat)void print();
+  }
+  el.addEventListener("keydown",key);
+  return {print,save,dismiss,dispose(){
+    disposed=true;
+    el.removeEventListener("keydown",key);
+    clear();
+  }};
+}

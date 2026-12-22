@@ -3,7 +3,7 @@ import { HighlightProvider, readAnnotations, type Annotations, type Mark } from 
 import { Detail } from "./detail";
 import { MIN_ZOOM, MAX_ZOOM, BUTTON_STEP, clampZoom } from "./zoom";
 import { PinchViewport } from "./pinch";
-import { bindWheelZoom } from "./web";
+import { bindPrint, bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
 import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { FlatList, ScrollView, copyText } from "@getpaseo/plugin/client/ui";
@@ -88,7 +88,7 @@ export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
   return <View style={{flex:1,minHeight:0,backgroundColor:c.surface0}}>
     {res.isPending?<View style={{flex:1,alignItems:"center",justifyContent:"center",gap:8}}><ActivityIndicator color={c.accent}/><Text style={{color:c.foregroundMuted}}>Opening PDF…</Text></View>:
      res.error?<Message c={c} text={formatError(res.error)} reload={reload}/>:
-     res.data?<Recovery.Provider value={recovery}><ReadyReader key={workspaceId+"\0"+file.path+"\0"+res.data.revision} c={c} source={{workspaceId,path:file.path,revision:res.data.revision}} pages={res.data.pages} initial={last.current} remember={remember} reload={reload}/></Recovery.Provider>:null}
+     res.data?<Recovery.Provider value={recovery}><ReadyReader file={file} key={workspaceId+"\0"+file.path+"\0"+res.data.revision} c={c} source={{workspaceId,path:file.path,revision:res.data.revision}} pages={res.data.pages} initial={last.current} remember={remember} reload={reload}/></Recovery.Provider>:null}
   </View>;
 }
 
@@ -196,7 +196,7 @@ const Thumbnail=memo(function Thumbnail({source,index,page,c,go}:{source:Source;
     </View><Text style={{color:c.foreground}}>Page {index+1}</Text>
   </Pressable>;
 });
-function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:Source;pages:Dimensions[];initial:ReadingPosition;remember:(p:ReadingPosition)=>void;reload:()=>void}){
+function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginFilePanelProps["file"];c:Colors;source:Source;pages:Dimensions[];initial:ReadingPosition;remember:(p:ReadingPosition)=>void;reload:()=>void}){
   const saved=useRef({...initial,page:Math.min(pages.length-1,initial.page),selected:Math.min(pages.length-1,initial.selected)}).current;
   const [marks,setMarks]=useState<Mark[]>(()=>saved.annotations?.revision===source.revision?saved.annotations.marks:[]);
   const fraction=useRef(saved.fraction);
@@ -424,6 +424,21 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
     setSurface(surface+1);
   };
   const compact=viewport<640;
+  const printer=useRef<ReturnType<typeof bindPrint>>(undefined);
+  const [printState,setPrintState]=useState<"idle"|"loading"|"error"|"fallback">("idle");
+  const printSurface=useCallback((node:View|null)=>{
+    printer.current?.dispose();
+    printer.current=undefined;
+    if(node){
+      setPrintState("idle");
+      printer.current=bindPrint(node,()=>file.readBytes(),setPrintState);
+    }
+  },[file]);
+  const printButton=Platform.OS==="web"&&<Button c={c} label={printState==="loading"?"Loading...":"Print"}
+    accessibilityLabel="Print PDF" disabled={printState==="loading"} onPress={()=>{
+      if(printer.current)void printer.current.print();else setPrintState("error");
+    }}/>;
+  const printInMenu=viewport<740;
   const input={height:40,borderColor:c.border,borderRadius:7,borderWidth:1,color:c.foreground,backgroundColor:c.surface1,paddingHorizontal:10,fontSize:14};
   const zoomControls=<>
     <Button c={c} label="−" accessibilityLabel="Zoom out" disabled={zoom<=MIN_ZOOM} onPress={()=>setZoom(v=>clampZoom(v-BUTTON_STEP))}/>
@@ -431,11 +446,12 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
     <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=MAX_ZOOM} onPress={()=>setZoom(v=>clampZoom(v+BUTTON_STEP))}/>
   </>;
   const documentControls=<>
+    {!printInMenu&&printButton}
     <Button c={c} label="Find" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else setShowSearch(true);}}/>
     <Button c={c} label="⋯" accessibilityLabel="More PDF tools" primary={more||!!panel} onPress={()=>{setMore(v=>!v);if(more)setPanel(null);}}/>
   </>;
   const fullscreenButton=<Button c={c} label={fullscreen?"Exit":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>;
-  const body=<View style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
+  const body=<View ref={printSurface} focusable style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
     <View style={{padding:8,gap:6,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
       <View style={{flexDirection:compact?"column":"row",alignItems:compact?"stretch":"center",gap:6}}>
         <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
@@ -462,11 +478,21 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
         </View>
       </View>
       {more&&<View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>
+        {printInMenu&&printButton}
         <Button c={c} label="Contents" primary={panel==="contents"} onPress={()=>setPanel(v=>v==="contents"?null:"contents")}/>
         <Button c={c} label="Pages" accessibilityLabel="Page thumbnails" primary={panel==="thumbnails"} onPress={()=>setPanel(v=>v==="thumbnails"?null:"thumbnails")}/>
         <Button c={c} label="Text" accessibilityLabel="Read page text" primary={panel==="text"} onPress={()=>setPanel(v=>v==="text"?null:"text")}/>
         <Button c={c} label="Fit page" accessibilityLabel="Fit whole page" onPress={()=>{setPanel(null);setFit("page");setZoom(1);}}/>
         <Button c={c} label="Rotate ↻" accessibilityLabel="Rotate clockwise" onPress={()=>{setPanel(null);setRotation(v=>(v+1)%4);}}/>
+      </View>}
+      {printState==="fallback"&&<View style={{flexDirection:"row",alignItems:"center",gap:6,flexWrap:"wrap"}}>
+        <Text style={{flex:1,minWidth:120,color:c.foreground}}>No print dialog? Save the PDF and print it in a PDF viewer.</Text>
+        <Button c={c} label="Save PDF" onPress={()=>printer.current?.save(file.name||"document.pdf")}/>
+        <Button c={c} label="Dismiss" onPress={()=>printer.current?.dismiss()}/>
+      </View>}
+      {printState==="error"&&<View style={{flexDirection:"row",alignItems:"center",gap:6}}>
+        <Text style={{flex:1,color:c.statusDanger}}>Could not start printing. Open the original PDF in a PDF viewer and print from there.</Text>
+        <Button c={c} label="Dismiss" onPress={()=>setPrintState("idle")}/>
       </View>}
       {showSearch&&<View style={{gap:6}}>
         <View style={{flexDirection:"row",gap:6,alignItems:"center"}}>

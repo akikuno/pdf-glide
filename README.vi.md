@@ -64,6 +64,7 @@ Không cần cài plugin riêng trên iPhone và Android. Kết nối ứng dụ
 | --- | --- |
 | Find / Search | Nhập từ khóa và tìm kiếm toàn bộ tài liệu; số kết quả tăng lên trong quá trình tìm kiếm. |
 | ‹ / › | Kết quả trước / tiếp theo |
+| Print / Ctrl+P / Cmd+P | In PDF gốc trên máy tính hoặc web. Trên màn hình hẹp, mở ⋯. Nếu hộp thoại in không hiện, chọn Save PDF. Không bao gồm phần tô sáng trong trình xem. |
 | Go | Chuyển đến trang đã nhập |
 | Fit | Hiển thị vừa chiều rộng trang |
 | − / + | Thu phóng; khi phóng to, dùng thanh cuộn ngang chung ở phía dưới. |
