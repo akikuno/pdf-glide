@@ -1,4 +1,5 @@
-﻿import {useRpc} from "@getpaseo/plugin/client";
+﻿import { useRecovery, pdfChanged } from "./recovery";
+import {useRpc} from "@getpaseo/plugin/client";
 import {useQueryClient} from "@tanstack/react-query";
 import {Component,memo,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {Image,PixelRatio,View} from "react-native";
@@ -29,6 +30,7 @@ export function Detail(props:Props){
 // stop queuing work for the old viewport as soon as its grid changes.
 const DetailGrid=memo(function DetailGrid({source,index,rotation,width,height,previewWidth,enabled,x,y,visibleWidth,visibleHeight}:Props){
   const render=useRpc(tileRpc);
+  const recovery=useRecovery();
   const rpc=useRef(render);
   rpc.current=render;
   const cache=useQueryClient();
@@ -82,7 +84,9 @@ const DetailGrid=memo(function DetailGrid({source,index,rotation,width,height,pr
           if(stopped)return;
           if(!image?.data||!image.mimeType)continue;
           publish({...retained.current,[key]:`data:${image.mimeType};base64,${image.data}`});
-        }catch{
+        }catch(error){
+          if(stopped)return;
+          if(pdfChanged(error)){recovery.changed();return;}
           // Leave the preview visible at this coordinate and finish the others.
           continue;
         }
@@ -90,7 +94,7 @@ const DetailGrid=memo(function DetailGrid({source,index,rotation,width,height,pr
     }
     const timer=setTimeout(()=>void refine(),160);
     return ()=>{stopped=true;clearTimeout(timer);};
-  },[workspaceId,path,revision,index,rotation,tiles,cache,enabled]);
+  },[workspaceId,path,revision,index,rotation,tiles,cache,enabled,recovery]);
   return <>{tiles.map(({key,bounds:b})=>sources[key]?
     <View key={key} pointerEvents="none" style={{position:"absolute",overflow:"hidden",left:b.left/sx,top:b.top/sy,width:Math.min(TILE_SIZE,b.fullWidth-b.left)/sx,height:Math.min(TILE_SIZE,b.fullHeight-b.top)/sy}}>
       <Image testID="pdf-detail" accessible={false} source={{uri:sources[key]}} resizeMode="stretch" style={{position:"absolute",left:(b.x-b.left)/sx,top:(b.y-b.top)/sy,width:b.width/sx,height:b.height/sy}}/>

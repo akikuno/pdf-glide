@@ -1,3 +1,4 @@
+import { Recovery, pdfChanged, useRecovery } from "./recovery";
 import { HighlightProvider, readAnnotations, type Annotations, type Mark } from "./highlights";
 import { Detail } from "./detail";
 import { PinchViewport } from "./pinch";
@@ -29,21 +30,22 @@ function rotateBox(b:{x:number;y:number;width:number;height:number},r:number){
   if(r===3)return {x:b.y,y:1-b.x-b.width,width:b.height,height:b.width};
   return b;
 }
-const formatError=(e:unknown)=>e instanceof Error?e.message:String(e);
+const formatError=(e:unknown)=>pdfChanged(e)?"This PDF has changed. Reload the latest version.":e instanceof Error?e.message:String(e);
 function Button({label,accessibilityLabel,onPress,disabled=false,c,primary=false}:{label:string;accessibilityLabel?:string;onPress:()=>void;disabled?:boolean;c:Colors;primary?:boolean}){
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel??label} accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
     style={({pressed})=>({minHeight:40,minWidth:40,paddingHorizontal:10,justifyContent:"center",alignItems:"center",borderWidth:1,borderColor:primary?c.accent:c.border,borderRadius:7,backgroundColor:primary?c.accent:c.surface1,opacity:disabled?0.4:pressed?0.7:1})}>
     <Text style={{fontSize:13,fontWeight:"600",color:primary?c.accentForeground:c.foreground}}>{label}</Text>
   </Pressable>;
 }
-function Message({text,c,retry}:{text:string;c:Colors;retry?:()=>void}){
+function Message({text,c,retry,reload}:{text:string;c:Colors;retry?:()=>void;reload?:()=>void}){
   return <View style={{flex:1,justifyContent:"center",alignItems:"center",padding:20,gap:12}}>
     <Text selectable style={{color:c.foreground,textAlign:"center"}}>{text}</Text>
+    {reload&&<Button primary c={c} label="Reload PDF" onPress={reload}/>}
     {retry&&<Button c={c} label="Retry" onPress={retry}/>}
   </View>;
 }
 export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
-  const [refresh,setRefresh]=useState(()=>++openSequence);
+  const [{refresh,preview},setRefresh]=useState(()=>({refresh:++openSequence,preview:false}));
   const id=workspaceId+"\0"+file.path;
   const last=useRef<ReadingPosition>(useMemo(()=>positions.get(id)??readPosition(tab?.state),[id]));
   const tabRef=useRef(tab);tabRef.current=tab;
@@ -59,12 +61,33 @@ export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
   useEffect(()=>()=>{clearTimeout(persistTimer.current);},[]);
   const open=useRpc(openRpc);
   const c=theme.colors;
-  const res=useQuery({queryKey:["pdf-reader.open",workspaceId,file.path,refresh],queryFn:()=>open({workspaceId,path:file.path}),retry:false,staleTime:Infinity,gcTime:0,placeholderData:(prev,q)=>q?.queryKey[1]===workspaceId&&q?.queryKey[2]===file.path?prev:undefined});
-  useEffect(()=>file.watch(event=>{if(event.type==="changed"||event.type==="deleted")setRefresh(++openSequence);}),[file]);
+  // Explicit reload remounts even when the file revision is unchanged,
+  // allowing failed queries to restart. Watch events keep the old preview.
+  const reload=useCallback(()=>setRefresh({refresh:++openSequence,preview:false}),[]);
+  const res=useQuery({queryKey:["pdf-reader.open",workspaceId,file.path,refresh],queryFn:()=>open({workspaceId,path:file.path}),retry:false,staleTime:Infinity,gcTime:0,placeholderData:(prev,q)=>preview&&q?.queryKey[1]===workspaceId&&q?.queryKey[2]===file.path?prev:undefined});
+  const lastAttempt=useRef<{id:string;revision?:string;at:number} | null>(null);
+  const revision=res.data?.revision;
+  const recovery=useMemo(()=>({reload,changed(){
+    const previous=lastAttempt.current;
+    const at=Date.now();
+    if(previous?.id===id && (previous.revision===revision || at-previous.at<3000))return;
+    lastAttempt.current={id,revision,at};
+    reload();
+  }}),[id,revision,reload]);
+  useEffect(()=>{if(pdfChanged(res.error))recovery.changed();},[res.error,recovery]);
+  useEffect(()=>{
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const unsubscribe=file.watch(event=>{
+      if(event.type!=="changed"&&event.type!=="deleted")return;
+      clearTimeout(timer);
+      timer=setTimeout(()=>setRefresh({refresh:++openSequence,preview:true}),250);
+    });
+    return ()=>{clearTimeout(timer);unsubscribe();};
+  },[file]);
   return <View style={{flex:1,minHeight:0,backgroundColor:c.surface0}}>
     {res.isPending?<View style={{flex:1,alignItems:"center",justifyContent:"center",gap:8}}><ActivityIndicator color={c.accent}/><Text style={{color:c.foregroundMuted}}>Opening PDF…</Text></View>:
-     res.error?<Message c={c} text={formatError(res.error)} retry={()=>setRefresh(++openSequence)}/>:
-     res.data?<ReadyReader key={workspaceId+"\0"+file.path+"\0"+res.data.revision} c={c} source={{workspaceId,path:file.path,revision:res.data.revision}} pages={res.data.pages} initial={last.current} remember={remember} reload={()=>setRefresh(++openSequence)}/>:null}
+     res.error?<Message c={c} text={formatError(res.error)} reload={reload}/>:
+     res.data?<Recovery.Provider value={recovery}><ReadyReader key={workspaceId+"\0"+file.path+"\0"+res.data.revision} c={c} source={{workspaceId,path:file.path,revision:res.data.revision}} pages={res.data.pages} initial={last.current} remember={remember} reload={reload}/></Recovery.Provider>:null}
   </View>;
 }
 
@@ -85,12 +108,13 @@ const Page=memo(function Page({index,source,width,height,viewport,x,y,visibleWid
       for(const [key,image] of candidates)if(key.at(-1)===rotation&&image&&(!best||image.width>best.width))best=image;
       return best;
     }});
+  const recovery=useRecovery(q.error);
   const imageSource=useMemo(()=>q.data ? {uri:`data:${q.data.mimeType??"image/png"};base64,${q.data.data}`} : undefined,[q.data]);
   // Adjacent pages can prefetch their raster. Only visible pages need glyphs or tiles.
   const visible=x<width&&y<height&&x+visibleWidth>0&&y+visibleHeight>0;
   const body=<View style={{width,height,backgroundColor:"#fff",position:"relative",overflow:"hidden"}}>
     {imageSource?<Image accessibilityLabel={`PDF page ${index+1}`} source={imageSource} style={{width,height}} resizeMode="stretch"/>:
-     q.error?<Message c={{...c,foreground:"#182230"} as Colors} text={formatError(q.error)} retry={()=>void q.refetch()}/>:
+     q.error?<Message c={{...c,surface1:"#fff",foreground:"#182230",accent:"#2056a8",accentForeground:"#fff"} as Colors} text={formatError(q.error)} reload={recovery.reload} retry={pdfChanged(q.error)?undefined:()=>void q.refetch()}/>:
      <View style={{flex:1,alignItems:"center",justifyContent:"center"}}><ActivityIndicator color="#52687d"/></View>}
     {visible&&q.data&&!q.isPlaceholderData&&
       <Detail enabled={enabled} source={source} index={index} rotation={rotation} width={width} height={height} previewWidth={q.data.width}
@@ -134,8 +158,9 @@ type ToolPanel="contents"|"thumbnails"|"text";
 function Contents({source,c,go}:{source:Source;c:Colors;go:(page:number)=>void}){
   const fetch=useRpc(outlineRpc);
   const q=useQuery({queryKey:["pdf-reader.outline",source.workspaceId,source.path,source.revision],queryFn:()=>fetch(source),staleTime:Infinity,gcTime:60000,retry:false});
+  const recovery=useRecovery(q.error);
   if(q.isPending)return <Message c={c} text="Loading contents…"/>;
-  if(q.error)return <Message c={c} text={formatError(q.error)} retry={()=>void q.refetch()}/>;
+  if(q.error)return <Message c={c} text={formatError(q.error)} reload={recovery.reload} retry={pdfChanged(q.error)?undefined:()=>void q.refetch()}/>;
   if(!q.data?.length)return <Message c={c} text="This PDF has no embedded contents. Try page thumbnails instead."/>;
   return <FlatList style={{flex:1}} data={q.data} keyExtractor={(_,i)=>String(i)} initialNumToRender={14} windowSize={5}
     renderItem={({item})=><Pressable accessibilityRole="button" disabled={item.page===null} onPress={()=>{if(item.page!==null)go(item.page);}}
@@ -147,9 +172,10 @@ function Contents({source,c,go}:{source:Source;c:Colors;go:(page:number)=>void})
 function TextPanel({source,page,c}:{source:Source;page:number;c:Colors}){
   const fetch=useRpc(textRpc);
   const q=useQuery({queryKey:["pdf-reader.text",source.workspaceId,source.path,source.revision,page],queryFn:()=>fetch({...source,page}),staleTime:Infinity,gcTime:60000,retry:false});
+  const recovery=useRecovery(q.error);
   const [status,setStatus]=useState("");
   if(q.isPending)return <Message c={c} text="Extracting page text…"/>;
-  if(q.error)return <Message c={c} text={formatError(q.error)} retry={()=>void q.refetch()}/>;
+  if(q.error)return <Message c={c} text={formatError(q.error)} reload={recovery.reload} retry={pdfChanged(q.error)?undefined:()=>void q.refetch()}/>;
   if(!q.data?.text.trim())return <Message c={c} text="This page has no selectable text. Scanned images require OCR."/>;
   return <View style={{flex:1,padding:12,gap:8}}>
     <Button c={c} label="Copy page text" onPress={()=>{void copyText(q.data!.text).then(()=>setStatus("Copied")).catch(e=>setStatus(formatError(e)));}}/>
@@ -161,6 +187,7 @@ function TextPanel({source,page,c}:{source:Source;page:number;c:Colors}){
 const Thumbnail=memo(function Thumbnail({source,index,page,c,go}:{source:Source;index:number;page:Dimensions;c:Colors;go:(page:number)=>void}){
   const render=useRpc(pageRpc);
   const q=useQuery({queryKey:["pdf-reader.page",source.workspaceId,source.path,source.revision,index,200,0],queryFn:()=>render({...source,page:index,width:200,rotation:0}),staleTime:Infinity,gcTime:20000,retry:false});
+  useRecovery(q.error);
   const width=Math.min(115,116*page.width/page.height),height=Math.min(116,115*page.height/page.width);
   return <Pressable accessibilityRole="button" accessibilityLabel={`Open page ${index+1}`} onPress={()=>go(index)} style={{height:142,flexDirection:"row",alignItems:"center",padding:10,gap:16,borderBottomWidth:1,borderColor:c.border}}>
     <View style={{width:120,height:120,justifyContent:"center",alignItems:"center"}}>
@@ -334,6 +361,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
     setCurrent(low);
     if(restored.current)remember({page:actual,selected:low,fraction:fraction.current,...positionRef.current});
   },[indexAt,pages.length,layout,remember,readingHeight,surface]);
+  useRecovery(searchError);
   const searchRef=useRef(search);
   searchRef.current=search;
   useEffect(()=>{
@@ -351,7 +379,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
           setHits(found);setTotal(count);setScanned(result.scanned);setTruncated(count>found.length);
           cursor=result.next;skip=result.nextSkip;
         }
-      }catch(e){if(token.current===run)setSearchError(formatError(e));}
+      }catch(e){if(token.current===run)setSearchError(pdfChanged(e)?"PDF changed; reload it.":formatError(e));}
       finally{if(token.current===run)setSearching(false);}
     })();
     return()=>{if(token.current===run)token.current++;};
@@ -451,7 +479,7 @@ function ReadyReader({c,source,pages,initial,remember,reload}:{c:Colors;source:S
           <Button c={c} label="‹" accessibilityLabel="Previous match" disabled={!hits.length} onPress={()=>move(-1)}/>
           <Button c={c} label="›" accessibilityLabel="Next match" disabled={!hits.length} onPress={()=>move(1)}/>
         </View>}
-        {searchError&&<Text style={{color:c.statusDanger,fontSize:12}}>{searchError}</Text>}
+        {searchError&&<Text style={{color:c.statusDanger,fontSize:12}}>{formatError(searchError)}</Text>}
         {!!hits.length&&<Text numberOfLines={2} style={{color:c.foreground,fontSize:12}}>Page {hits[active]?.page+1}: {hits[active]?.snippet}</Text>}
       </View>}
     </View>

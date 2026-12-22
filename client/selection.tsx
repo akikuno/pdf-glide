@@ -1,4 +1,5 @@
-﻿import {useEffect,useMemo,useRef} from "react";
+﻿import { useRecovery } from "./recovery";
+import {useEffect,useMemo,useRef} from "react";
 import {View,Platform,type GestureResponderEvent} from "react-native";
 import {useRpc} from "@getpaseo/plugin/client";
 import {useSelection,type Mark} from "./highlights";
@@ -12,6 +13,7 @@ export function SelectionLayer({enabled,...props}:Props&{enabled:boolean}){
   const fetch=useRpc(selectionRpc);
   const q=useQuery({queryKey:["pdf-reader.selection",source.workspaceId,source.path,source.revision,index],
     queryFn:()=>fetch({...source,page:index}),enabled,staleTime:Infinity,gcTime:15000,retry:false});
+  useRecovery(q.error);
   // Keep existing selection and highlights visible while a fling pauses new RPCs.
   return q.data?.glyphs.length?<Overlay {...props} glyphs={q.data.glyphs}/>:null;
 }

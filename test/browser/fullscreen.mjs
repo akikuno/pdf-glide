@@ -372,6 +372,42 @@ try {
     console.log("Independent tile failure recovery passed");
     await page.close();
   }
+  for(const persistent of [false,true]){
+    const page=await browser.newPage({viewport:{width:1200,height:900}});
+    page.setDefaultTimeout(6000);
+    await page.addInitScript(()=>{window.restoredTab={page:2,selected:2,zoom:1.5};});
+    let opens=0,fail=persistent;
+    const revisions=new Set();
+    await page.route("**/rpc",async route=>{
+      const {name,input}=route.request().postDataJSON();
+      if(name==="pdf.open")opens++;
+      if(name==="pdf.page"){
+        if(fail)return route.fulfill({status:500,body:"Request failed: PDF changed; reload it. requestType=plugin.rpc.invoke.request code=handler_error"});
+        // Simulate an external save missed by the file watcher.
+        if(!persistent&&!revisions.size){
+          revisions.add(input.revision);
+          await writeFile(join(dir,"fixture.pdf"),pdf+"\n% updated\n");
+        }
+        revisions.add(input.revision);
+      }
+      return route.continue();
+    });
+    await page.goto(url);
+    if(persistent){
+      await page.getByText("This PDF has changed. Reload the latest version.",{exact:true}).first().waitFor();
+      await page.waitForTimeout(900);
+      assert.equal(opens,2);
+      fail=false;
+      await page.getByText("Reload PDF",{exact:true}).first().click();
+    }
+    await checkPage(page,3);
+    await page.getByText("150%",{exact:true}).waitFor();
+    await page.waitForTimeout(400);
+    assert.equal(opens,persistent?3:2);
+    if(!persistent)assert.equal(revisions.size,2);
+    console.log("PDF revision recovery passed",{persistent,opens});
+    await page.close();
+  }
   const checkCompactToggle=async(page,name,container)=>{
     const mode=await button(page,name).boundingBox();
     const more=await button(page,"More PDF tools").boundingBox();
