@@ -467,7 +467,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   },[cancelCorrection]);
   const setPinching=useCallback((value:boolean)=>{lock("pinch",value);showPinch(value);},[lock]);
   const setSelecting=useCallback((value:boolean)=>{lock("selection",value);showSelection(value);},[lock]);
-  const compact=viewport<640;
+  const compact=viewport<700;
   const printer=useRef<ReturnType<typeof bindPrint>>(undefined);
   const [printState,setPrintState]=useState<"idle"|"loading"|"error"|"fallback">("idle");
   const printSurface=useCallback((node:View|null)=>{
@@ -484,9 +484,18 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
     }}/>;
   const printInMenu=viewport<740;
   const input={height:40,borderColor:c.border,borderRadius:7,borderWidth:1,color:c.foreground,backgroundColor:c.surface1,paddingHorizontal:10,fontSize:14};
+  function finishJump(){setJump("");if(compact)setMore(false);}
+  const pageControls=pages.length>1&&<>
+    <Text style={{color:c.foreground,fontSize:14,fontWeight:"600",marginRight:2}}>{current+1} / {pages.length}</Text>
+    <TextInput accessibilityLabel="Go to page" placeholder="Page" placeholderTextColor={c.foregroundMuted} keyboardType="number-pad" value={jump} onChangeText={setJump}
+      onSubmitEditing={()=>{const n=Number(jump);if(Number.isInteger(n)&&n>=1&&n<=pages.length){go(n-1);finishJump();}}} style={[input,{width:65}]}/>
+    <Button c={c} label="Go" accessibilityLabel="Jump to page" disabled={!/^\d+$/.test(jump)||Number(jump)<1||Number(jump)>pages.length} onPress={()=>{go(Number(jump)-1);finishJump();}}/>
+  </>;
+  const reloadButton=<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>;
+  const fitButton=<Button c={c} label={zoom===1&&viewport>=420?(fit==="width"?"Fit width":"Fit page"):Math.round(zoom*100)+"%"} accessibilityLabel="Fit page to width" onPress={()=>{setFit("width");setZoom(1);}}/>;
   const zoomControls=<>
     <Button c={c} label="−" accessibilityLabel="Zoom out" disabled={zoom<=MIN_ZOOM} onPress={()=>setZoom(v=>clampZoom(v-BUTTON_STEP))}/>
-    <Button c={c} label={zoom===1?(fit==="width"?"Fit width":"Fit page"):Math.round(zoom*100)+"%"} accessibilityLabel="Fit page to width" onPress={()=>{setFit("width");setZoom(1);}}/>
+    {viewport>=300&&fitButton}
     <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=MAX_ZOOM} onPress={()=>setZoom(v=>clampZoom(v+BUTTON_STEP))}/>
   </>;
   const documentControls=<>
@@ -496,32 +505,24 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   </>;
   const fullscreenButton=<Button c={c} label={fullscreen?"Exit":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>;
   const body=<View ref={printSurface} focusable style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
-    {!fullscreen&&<View style={{padding:8,gap:6,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
-      <View style={{flexDirection:compact?"column":"row",alignItems:compact?"stretch":"center",gap:6}}>
-        <View style={{flexDirection:"row",alignItems:"center",gap:6}}>
-          <Text style={{color:c.foreground,fontSize:14,fontWeight:"600",marginRight:2}}>{current+1} / {pages.length}</Text>
-          <TextInput accessibilityLabel="Go to page" placeholder="Page" placeholderTextColor={c.foregroundMuted} keyboardType="number-pad" value={jump} onChangeText={setJump}
-            onSubmitEditing={()=>{const n=Number(jump);if(Number.isInteger(n)&&n>=1&&n<=pages.length){go(n-1);setJump("");}}} style={[input,{width:65}]}/>
-          <Button c={c} label="Go" accessibilityLabel="Jump to page" disabled={!/^\d+$/.test(jump)||Number(jump)<1||Number(jump)>pages.length} onPress={()=>{go(Number(jump)-1);setJump("");}}/>
-          {compact&&<View style={{flex:1}}/>}
-          {!compact&&fullscreenButton}
-          {compact&&<Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>}
-        </View>
-        <View style={{flexDirection:"row",alignItems:"center",gap:6,flexWrap:compact?"wrap":"nowrap"}}>
-          {compact?<>
-            <View style={{flexDirection:"row",alignItems:"center",gap:6}}>{zoomControls}</View>
-            <View style={{flexDirection:"row",alignItems:"center",gap:6,marginLeft:"auto"}}>
-              {documentControls}
-              <View style={{width:52}}>{fullscreenButton}</View>
-            </View>
-          </>:<>
-            {zoomControls}
-            {documentControls}
-            <Button c={c} label="↻" accessibilityLabel="Reload PDF" onPress={reload}/>
-          </>}
-        </View>
+    {!fullscreen&&<View testID="pdf-toolbar" accessibilityLabel={`PDF toolbar, page ${current+1} of ${pages.length}`} style={{paddingVertical:4,paddingHorizontal:6,gap:4,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
+      <View style={{flexDirection:"row",alignItems:"center",gap:compact?3:6}}>
+        {!compact&&pageControls}
+        {compact&&pages.length>1&&viewport>=360&&
+          <Pressable accessibilityRole="button" accessibilityLabel="Show page controls" onPress={()=>setMore(v=>!v)}
+            style={{minHeight:40,minWidth:40,maxWidth:viewport-310,justifyContent:"center",alignItems:"center"}}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={{color:c.foreground,fontSize:13,fontWeight:"600"}}>{current+1}/{pages.length}</Text>
+          </Pressable>}
+        {zoomControls}
+        <View style={{flex:1}}/>
+        {documentControls}
+        {!compact&&reloadButton}
+        <View style={{width:compact?52:40}}>{fullscreenButton}</View>
       </View>
-      {more&&<View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>
+      {more&&<View style={{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:6}}>
+        {compact&&pageControls}
+        {compact&&reloadButton}
+        {viewport<300&&fitButton}
         {printInMenu&&printButton}
         <Button c={c} label="Contents" primary={panel==="contents"} onPress={()=>setPanel(v=>v==="contents"?null:"contents")}/>
         <Button c={c} label="Pages" accessibilityLabel="Page thumbnails" primary={panel==="thumbnails"} onPress={()=>setPanel(v=>v==="thumbnails"?null:"thumbnails")}/>

@@ -61,6 +61,13 @@ try {
   const url="http://127.0.0.1:"+server.address().port;
   const engine=process.env.BROWSER_ENGINE==="webkit"?webkit:chromium;
   browser=await engine.launch({headless:true,...(process.env.BROWSER_CHANNEL?{channel:process.env.BROWSER_CHANNEL}:{})});
+  async function checkToolbar(page){
+    const bar=page.getByTestId("pdf-toolbar");
+    const box=await bar.boundingBox();
+    assert.ok(box.height<=50,"toolbar height "+box.height);
+    assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"toolbar overflow at "+box.width);
+    console.log("Toolbar passed",box.width,box.height);
+  }
   if(process.env.TEST_SELECTION==="1"){
     const ctx=await browser.newContext({viewport:{width:1200,height:900},permissions:["clipboard-read","clipboard-write"]});
     const page=await ctx.newPage();
@@ -154,6 +161,9 @@ try {
       await p.goto(url+(android?"?android=1":""));
       const target=p.getByLabel("Select PDF text").first();
       await target.waitFor();
+      await checkToolbar(p);
+      assert.equal(await p.getByLabel("Go to page").count(),0);
+      assert.equal(await p.getByLabel("Show page controls").count(),0);
       async function point(s){
         const rect=await target.boundingBox();
         const i=chars.indexOf(s)*5;
@@ -280,7 +290,8 @@ try {
   const button=(page,name)=>page.getByRole("button",{name,exact:true});
   const checkPage=async(page,n)=>{
     await pageLabel(page,n).waitFor({state:"visible",timeout:15000});
-    await page.getByText(n+" / 12",{exact:true}).waitFor({state:"visible",timeout:15000});
+    const indicator=page.url().includes("baseline=1")?page.getByText(n+" / 12",{exact:true}):page.getByLabel("PDF toolbar, page "+n+" of 12",{exact:true});
+    await indicator.waitFor({state:"visible",timeout:15000});
   };
   if(engine===chromium){
     const page=await browser.newPage({viewport:{width:1200,height:900}});
@@ -612,6 +623,14 @@ try {
     const simulatedAndroid=compact;
     await page.goto(url+(simulatedAndroid?"?android=1":""));
     await checkPage(page,1);
+    await checkToolbar(page);
+    if([320,390,820].includes(viewport.width)){
+      await button(page,viewport.width===320?"More PDF tools":"Show page controls").click();
+      await page.getByLabel("Go to page",{exact:true}).fill("2");
+      await button(page,"Jump to page").click();
+      await checkPage(page,2);
+      await checkToolbar(page);
+    }
     if(viewport.width<640)await checkCompactToggle(page,"Enter full screen",page.locator("#host-panel"));
     await button(page,"Search entire PDF").click();
     await page.getByLabel("Search PDF text",{exact:true}).fill("Target");
