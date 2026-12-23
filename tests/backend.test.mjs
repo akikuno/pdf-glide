@@ -55,6 +55,14 @@ test("literal, case-insensitive, whitespace-aware search",()=>{
   assert.equal(findText("マウス マウス","マウス").length,2);
   assert.equal(findText("hi"," ").length,0);
 });
+test("wrapped words preserve original highlight offsets and literal hyphens",()=>{
+  const text="x deter-\r\nmined determined";
+  assert.deepEqual(findText(text,"determined").map(({start,count})=>[start,count]),[[2,13],[16,10]]);
+  assert.equal(findText("pre\u00adviously","previously").length,1);
+  assert.equal(findText("pre\u0002\r\nviously","previously").length,1);
+  assert.equal(findText("single-\nmutant","single-mutant").length,1);
+  assert.equal(findText("single-mutant pre-\nviously","singlemutant").length,0);
+});
 let revision;
 test("read page geometry and render real PDF as PNG",async()=>{
   const doc=await openDocument(root,"sample.pdf");revision=doc.revision;

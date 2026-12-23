@@ -121,6 +121,45 @@ type PrintSurface=Surface & {ownerDocument:{
   body:{appendChild(frame:PrintFrame):void};
 }};
 
+interface FindSurface extends Surface {
+  checkVisibility?:(options:{visibilityProperty:boolean;checkVisibilityCSS:boolean})=>boolean;
+  contains(target:unknown):boolean;
+  closest(selector:string):unknown;
+  ownerDocument:{
+    body:unknown;documentElement:unknown;
+    addEventListener(name:string,fn:(event:any)=>void,capture:boolean):void;
+    removeEventListener(name:string,fn:(event:any)=>void,capture:boolean):void;
+    querySelector(selector:string):unknown;
+  };
+}
+const readers=new Set<FindSurface>();
+// Opening a PDF or scrolling it with the wheel can leave focus on the
+// document. Only infer a target when exactly one visible PDF is available.
+export function bindFind(node:unknown,open:()=>void){
+  const el=node as FindSurface;
+  if(Platform.OS!=="web"||!el?.ownerDocument?.addEventListener)return;
+  const doc=el.ownerDocument;
+  readers.add(el);
+  function visible(reader:FindSurface){
+    const rect=reader.getBoundingClientRect();
+    return rect.width>0&&rect.height>0&&!reader.closest('[hidden],[inert],[aria-hidden="true"]')&&
+      reader.checkVisibility?.({visibilityProperty:true,checkVisibilityCSS:true})!==false;
+  }
+  function key(e:Key & {target:{matches?:(selector:string)=>boolean};altKey:boolean;shiftKey:boolean;repeat:boolean}){
+    if(!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||e.key.toLowerCase()!=="f")return;
+    if(!visible(el))return;
+    if(!el.contains(e.target)){
+      if(e.target!==doc.body&&e.target!==doc.documentElement&&!e.target.matches?.('[role="tab"][aria-selected="true"],[role="treeitem"][aria-selected="true"]'))return;
+      if(!el.closest('[role="dialog"]')&&doc.querySelector('[aria-modal="true"]'))return;
+      for(const other of readers)if(other!==el&&other.ownerDocument===doc&&visible(other))return;
+    }
+    e.preventDefault();e.stopPropagation();
+    if(!e.repeat)open();
+  }
+  doc.addEventListener("keydown",key,true);
+  return ()=>{readers.delete(el);doc.removeEventListener("keydown",key,true);};
+}
+
 // Keep the shortcut local to the focused reader, including its modal.
 export function bindPrint(node:unknown,read:()=>Promise<Uint8Array>,
   status:(state:"idle"|"loading"|"error"|"fallback")=>void){

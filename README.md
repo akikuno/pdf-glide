@@ -64,7 +64,7 @@ On iPhone and Android, no separate plugin installation is needed. Connect the mo
 
 | Control | Action |
 | --- | --- |
-| Find / Search | Enter a query and search the entire document; the count increases as the search progresses. |
+| Find / Search | On desktop and web, Ctrl+F or ⌘+F opens PDF search, including in full screen. Press Enter to search all pages and Enter again for the next match. Search also matches English words split by a hyphen at a line break. |
 | ‹ / › | Previous / next match |
 | 🖨 / Ctrl+P / Cmd+P | Print the original PDF on desktop or web. On narrow screens, open ⋯. If the dialog does not appear, choose Save PDF. Viewer highlights are not included. |
 | Go | Jump to the entered page |

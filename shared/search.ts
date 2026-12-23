@@ -14,7 +14,20 @@ export function searchSlice(text: string, query: string, start: number, skip: nu
   const words = query.trim().split(/\s+/u).filter(Boolean);
   if (!words.length) return { matches, count, next };
   const escape = (s: string) => s.replace(/[.*+?^$\x24{}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(words.map(escape).join("\\s+"), "giu");
+  // Match PDF line breaks in the original string so rectangle offsets and
+  // continuation positions still include every extracted character.
+  const wrapped = /[\u00ad\u0002]|[-\u2010][ \t]*[\r\n]/.test(text);
+  const wrap = "(?:[-\\u2010][ \\t]*[\\r\\n]+[ \\t]*|[\\u00ad\\u0002]\\s*)?";
+  function pattern(word:string){
+    if(!wrapped)return escape(word);
+    const chars=Array.from(word);
+    return chars.map((c,i)=>{
+      const between=i>0&&/[a-z]/i.test(chars[i-1])&&/[a-z]/i.test(c);
+      if(c==="-"&&/[a-z]/i.test(chars[i+1]??""))return "[-\\u2010\\u00ad\\u0002](?:[ \\t]*[\\r\\n]+[ \\t]*)?";
+      return (between?wrap:"")+escape(c);
+    }).join("");
+  }
+  const re = new RegExp(words.map(pattern).join("\\s+"), "giu");
   re.lastIndex = start;
   for (let m; (m = re.exec(text));) {
     if (skip > 0) { skip--; continue; }
@@ -23,7 +36,7 @@ export function searchSlice(text: string, query: string, start: number, skip: nu
     if (countOnly) continue;
     next = re.lastIndex;
     matches.push({start:m.index, count:m[0].length,
-      snippet:text.slice(Math.max(0,m.index-48),next+68).replace(/\s+/g," ").trim()});
+      snippet:text.slice(Math.max(0,m.index-48),next+68).replace(/[\u0002\u00ad]/g,"").replace(/\s+/g," ").trim()});
   }
   return { matches, count, next:0 };
 }

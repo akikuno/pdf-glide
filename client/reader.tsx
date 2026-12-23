@@ -3,7 +3,7 @@ import { HighlightProvider, readAnnotations, type Annotations, type Mark } from 
 import { Detail } from "./detail";
 import { MIN_ZOOM, MAX_ZOOM, BUTTON_STEP, clampZoom } from "./zoom";
 import { PinchViewport } from "./pinch";
-import { bindPrint, bindWheelZoom } from "./web";
+import { bindFind, bindPrint, bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
 import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { FlatList, ScrollView, Icon, copyText } from "@getpaseo/plugin/client/ui";
@@ -239,6 +239,10 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   const [scanned,setScanned]=useState(0);
   const [searching,setSearching]=useState(false);
   const [searchError,setSearchError]=useState("");
+  const readerNode=useRef<View|null>(null);
+  const searchInput=useRef<TextInput>(null);
+  const [focusFind,setFocusFind]=useState(false);
+  const [modalFind,setModalFind]=useState(false);
   const [showSearch,setShowSearch]=useState(false);
   const [truncated,setTruncated]=useState(false);
   const search=useRpc(searchRpc);
@@ -427,13 +431,20 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   const firstHit=hits[0];
   const jumped=useRef(0);
   useEffect(()=>{if(request&&firstHit&&readySurface===surface&&viewport>0&&jumped.current!==request.id){jumped.current=request.id;goToMatch(firstHit);}},[request,firstHit,viewport,goToMatch,readySurface,surface]);
-  const start=()=>{const query=draft.trim();if(query){token.current++;setRequest({query,id:++sequence.current});}};
+  const start=()=>{const query=draft.trim();if(query){token.current++;setHits([]);setRequest({query,id:++sequence.current});}};
   const cancel=()=>{token.current++;setRequest(null);setSearching(false);setHits([]);setActive(0);setTotal(0);setScanned(0);setSearchError("");setTruncated(false);};
   const move=(d:number)=>{
     if(!hits.length)return;
     const index=(active+d+hits.length)%hits.length;
     setActive(index);goToMatch(hits[index]);
   };
+  const openFind=useCallback(()=>{
+    setMore(false);setPanel(null);
+    setFocusFind(true);setShowSearch(true);
+    if(fullscreen)setModalFind(true);
+    searchInput.current?.focus();
+  },[fullscreen]);
+  useEffect(()=>bindFind(readerNode.current,openFind),[openFind]);
   const changeSurface=(open:boolean)=>{
     if(surfaceRef.current!==surface||fullscreen===open)return;
     // Snapshot before unmounting either scroll view. Initial layout/scroll
@@ -450,7 +461,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
     setViewport(0);
     setReadingHeight(0);
     setPanel(null);setMore(false);setSelecting(false);setPinching(false);
-    setSurface(surface+1);
+    setFocusFind(false);setModalFind(false);setSurface(surface+1);
   };
   const [pinching,showPinch]=useState(false);
   const [selecting,showSelection]=useState(false);
@@ -471,6 +482,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   const printer=useRef<ReturnType<typeof bindPrint>>(undefined);
   const [printState,setPrintState]=useState<"idle"|"loading"|"error"|"fallback">("idle");
   const printSurface=useCallback((node:View|null)=>{
+    readerNode.current=node;
     printer.current?.dispose();
     printer.current=undefined;
     if(node){
@@ -500,13 +512,13 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   </>;
   const documentControls=<>
     {!printInMenu&&printButton}
-    <Button c={c} label="Find" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else setShowSearch(true);}}/>
+    <Button c={c} label="Find" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else openFind();}}/>
     <Button c={c} label="⋯" accessibilityLabel="More PDF tools" primary={more||!!panel} onPress={()=>{setMore(v=>!v);if(more)setPanel(null);}}/>
   </>;
   const fullscreenButton=<Button c={c} label={fullscreen?"Exit":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>;
   const body=<View ref={printSurface} focusable style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
-    {!fullscreen&&<View testID="pdf-toolbar" accessibilityLabel={`PDF toolbar, page ${current+1} of ${pages.length}`} style={{paddingVertical:4,paddingHorizontal:6,gap:4,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
-      <View style={{flexDirection:"row",alignItems:"center",gap:compact?3:6}}>
+    {(!fullscreen||modalFind)&&<View testID="pdf-toolbar" accessibilityLabel={`PDF toolbar, page ${current+1} of ${pages.length}`} style={{paddingVertical:4,paddingHorizontal:6,gap:4,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
+      {!fullscreen&&<View style={{flexDirection:"row",alignItems:"center",gap:compact?3:6}}>
         {!compact&&pageControls}
         {compact&&pages.length>1&&viewport>=360&&
           <Pressable accessibilityRole="button" accessibilityLabel="Show page controls" onPress={()=>setMore(v=>!v)}
@@ -518,7 +530,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
         {documentControls}
         {!compact&&reloadButton}
         <View style={{width:compact?52:40}}>{fullscreenButton}</View>
-      </View>
+      </View>}
       {more&&<View style={{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:6}}>
         {compact&&pageControls}
         {compact&&reloadButton}
@@ -532,9 +544,10 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
       </View>}
       {showSearch&&<View style={{gap:6}}>
         <View style={{flexDirection:"row",gap:6,alignItems:"center"}}>
-          <TextInput autoFocus={readySurface===surface} accessibilityLabel="Search PDF text" placeholder="Search entire document" placeholderTextColor={c.foregroundMuted} style={[input,{flex:1,minWidth:0}]} value={draft} maxLength={300} onChangeText={v=>{setDraft(v);if(request)cancel();}} onSubmitEditing={start} returnKeyType="search"/>
+          <TextInput ref={searchInput} autoFocus={focusFind} selectTextOnFocus blurOnSubmit={Platform.OS!=="web"} accessibilityLabel="Search PDF text" placeholder="Search entire document" placeholderTextColor={c.foregroundMuted} style={[input,{flex:1,minWidth:0}]} value={draft} maxLength={300} onChangeText={v=>{setDraft(v);if(request)cancel();}} onSubmitEditing={()=>{if(request&&hits.length)move(1);else if(!searching)start();}} returnKeyType="search"/>
           <Button c={c} label="Search" disabled={!draft.trim()} primary onPress={start}/>
-          <Button c={c} label="×" accessibilityLabel="Clear search" onPress={()=>{cancel();setDraft("");}}/>
+          <Button c={c} label="×" accessibilityLabel="Clear search" onPress={()=>{cancel();setDraft("");if(fullscreen){setShowSearch(false);setModalFind(false);}else searchInput.current?.focus();}}/>
+          {fullscreen&&<View style={{width:54}}/>}
         </View>
         {request&&<View style={{flexDirection:"row",gap:6,alignItems:"center",flexWrap:"wrap"}}>
           <Text style={{color:c.foregroundMuted,fontSize:12,flex:1,minWidth:100}}>{hits.length?`${active+1} / ${total}${searching?"+":""}`:searching?"Searching…":searchError?"Search failed":"No matches"}{searching?` · ${scanned}/${pages.length} pages`:""}{truncated?" · navigation limited to first 3000":""}</Text>
