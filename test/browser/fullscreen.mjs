@@ -651,6 +651,42 @@ try {
     await checkPage(page,1);
     await button(page,"More PDF tools").click();
     const print=button(page,"Print PDF");
+    const direct=button(page,"Download PDF");
+    await page.route("**/original.pdf",r=>r.abort(),{times:1});
+    await direct.click();
+    await button(page,"Dismiss download error").waitFor();
+    let release;
+    const delay=new Promise(resolve=>{release=resolve;});
+    await page.route("**/original.pdf",async r=>{await delay;await r.continue();},{times:1});
+    const firstDownload=page.waitForEvent("download");
+    await button(page,"Retry download").click();
+    assert.ok(await direct.isDisabled());
+    assert.ok(await button(page,"Enter full screen").isDisabled());
+    release();
+    const original=await firstDownload;
+    assert.ok(await button(page,"Enter full screen").isEnabled());
+    assert.equal(original.suggestedFilename(),"図 1.pdf");
+    assert.deepEqual(await readFile(await original.path()),await readFile(join(dir,"fixture.pdf")));
+    assert.equal(await page.evaluate(()=>window.printJobs.length),0);
+    await original.delete();
+    await button(page,"More PDF tools").click();
+    await page.setViewportSize({width:390,height:844});
+    await direct.waitFor({state:"hidden"});
+    await checkToolbar(page);
+    await button(page,"More PDF tools").click();
+    const narrowDownload=page.waitForEvent("download");
+    await direct.click();
+    const narrow=await narrowDownload;
+    assert.deepEqual(await readFile(await narrow.path()),await readFile(join(dir,"fixture.pdf")));
+    await narrow.delete();
+    await button(page,"More PDF tools").click();
+    await page.setViewportSize({width:515,height:844});
+    await direct.waitFor();
+    await checkToolbar(page);
+    await button(page,"More PDF tools").click();
+    await page.setViewportSize({width:1200,height:900});
+    await checkPage(page,1);
+    console.log("Original PDF download, narrow menu, filename and retry passed");
     await page.route("**/original.pdf",r=>r.abort(),{times:1});
     await print.click();
     await button(page,"Dismiss").click();
@@ -658,6 +694,13 @@ try {
     await page.waitForFunction(()=>window.printJobs.length===1);
     const bytes=await page.evaluate(async()=>Array.from(new Uint8Array(await (await fetch(window.printJobs[0])).arrayBuffer())));
     assert.deepEqual(Buffer.from(bytes),await readFile(join(dir,"fixture.pdf")));
+    // A direct download must not invalidate the print preview or its Save PDF link.
+    const concurrent=page.waitForEvent("download");
+    await direct.click();
+    const whilePrinting=await concurrent;
+    assert.deepEqual(await readFile(await whilePrinting.path()),Buffer.from(bytes));
+    await whilePrinting.delete();
+    assert.equal(await page.evaluate(()=>window.printJobs.length),1);
     const download=page.waitForEvent("download");
     await button(page,"Save PDF").click();
     const saved=await download;
@@ -740,7 +783,7 @@ try {
 
     }
     const dialog=page.getByRole("dialog").first();
-    for(const name of ["Zoom in","Zoom out","Search entire PDF","Jump to page","Print PDF"])
+    for(const name of ["Zoom in","Zoom out","Search entire PDF","Jump to page","Print PDF","Download PDF"])
       assert.equal(await button(page,name).count(),0);
     assert.equal(await page.getByLabel("Go to page").count(),0);
     const bounds=await dialog.boundingBox();

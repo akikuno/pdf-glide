@@ -32,10 +32,10 @@ function rotateBox(b:{x:number;y:number;width:number;height:number},r:number){
   return b;
 }
 const formatError=(e:unknown)=>pdfChanged(e)?"This PDF has changed. Reload the latest version.":e instanceof Error?e.message:String(e);
-function Button({printer=false,label,accessibilityLabel,onPress,disabled=false,c,primary=false}:{printer?:boolean;label:string;accessibilityLabel?:string;onPress:()=>void;disabled?:boolean;c:Colors;primary?:boolean}){
+function Button({icon,label,accessibilityLabel,onPress,disabled=false,c,primary=false}:{icon?:"Printer"|"Download";label:string;accessibilityLabel?:string;onPress:()=>void;disabled?:boolean;c:Colors;primary?:boolean}){
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel??label} accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
     style={({pressed})=>({minHeight:40,minWidth:40,paddingHorizontal:10,justifyContent:"center",alignItems:"center",borderWidth:1,borderColor:primary?c.accent:c.border,borderRadius:7,backgroundColor:primary?c.accent:c.surface1,opacity:disabled?0.4:pressed?0.7:1})}>
-    {printer?(disabled?<ActivityIndicator size="small" color={c.foreground}/>:<Icon name="Printer" size={19} color={c.foreground}/>):<Text style={{fontSize:13,fontWeight:"600",color:primary?c.accentForeground:c.foreground}}>{label}</Text>}
+    {icon?(disabled?<ActivityIndicator size="small" color={c.foreground}/>:<Icon name={icon} size={19} color={c.foreground}/>):<Text style={{fontSize:13,fontWeight:"600",color:primary?c.accentForeground:c.foreground}}>{label}</Text>}
   </Pressable>;
 }
 function Message({text,c,retry,reload}:{text:string;c:Colors;retry?:()=>void;reload?:()=>void}){
@@ -480,20 +480,28 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   const setSelecting=useCallback((value:boolean)=>{lock("selection",value);showSelection(value);},[lock]);
   const compact=viewport<700;
   const printer=useRef<ReturnType<typeof bindPrint>>(undefined);
+  const [downloadState,setDownloadState]=useState<"idle"|"loading"|"error">("idle");
   const [printState,setPrintState]=useState<"idle"|"loading"|"error"|"fallback">("idle");
   const printSurface=useCallback((node:View|null)=>{
     readerNode.current=node;
     printer.current?.dispose();
     printer.current=undefined;
     if(node){
-      setPrintState("idle");
+      setDownloadState("idle");setPrintState("idle");
       printer.current=bindPrint(node,()=>file.readBytes(),setPrintState);
     }
   },[file]);
-  const printButton=Platform.OS==="web"&&<Button c={c} printer label="Print"
+  const printButton=Platform.OS==="web"&&<Button c={c} icon="Printer" label="Print"
     accessibilityLabel="Print PDF" disabled={printState==="loading"} onPress={()=>{
       if(printer.current)void printer.current.print();else setPrintState("error");
     }}/>;
+  const downloadInMenu=viewport<480;
+  function download(){
+    if(printer.current)void printer.current.download(file.name||"document.pdf",setDownloadState);
+    else setDownloadState("error");
+  }
+  const downloadButton=Platform.OS==="web"&&<Button c={c} icon="Download" label="Download" accessibilityLabel="Download PDF"
+    disabled={downloadState==="loading"} onPress={download}/>;
   const printInMenu=viewport<740;
   const input={height:40,borderColor:c.border,borderRadius:7,borderWidth:1,color:c.foreground,backgroundColor:c.surface1,paddingHorizontal:10,fontSize:14};
   function finishJump(){setJump("");if(compact)setMore(false);}
@@ -511,11 +519,12 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
     <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=MAX_ZOOM} onPress={()=>setZoom(v=>clampZoom(v+BUTTON_STEP))}/>
   </>;
   const documentControls=<>
+    {!downloadInMenu&&downloadButton}
     {!printInMenu&&printButton}
     <Button c={c} label="Find" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else openFind();}}/>
     <Button c={c} label="⋯" accessibilityLabel="More PDF tools" primary={more||!!panel} onPress={()=>{setMore(v=>!v);if(more)setPanel(null);}}/>
   </>;
-  const fullscreenButton=<Button c={c} label={fullscreen?"Exit":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>;
+  const fullscreenButton=<Button c={c} disabled={downloadState==="loading"} label={fullscreen?"Exit":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>;
   const body=<View ref={printSurface} focusable style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
     {(!fullscreen||modalFind)&&<View testID="pdf-toolbar" accessibilityLabel={`PDF toolbar, page ${current+1} of ${pages.length}`} style={{paddingVertical:4,paddingHorizontal:6,gap:4,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
       {!fullscreen&&<View style={{flexDirection:"row",alignItems:"center",gap:compact?3:6}}>
@@ -535,6 +544,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
         {compact&&pageControls}
         {compact&&reloadButton}
         {viewport<300&&fitButton}
+        {downloadInMenu&&downloadButton}
         {printInMenu&&printButton}
         <Button c={c} label="Contents" primary={panel==="contents"} onPress={()=>setPanel(v=>v==="contents"?null:"contents")}/>
         <Button c={c} label="Pages" accessibilityLabel="Page thumbnails" primary={panel==="thumbnails"} onPress={()=>setPanel(v=>v==="thumbnails"?null:"thumbnails")}/>
@@ -559,6 +569,11 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
         {!!hits.length&&<Text numberOfLines={2} style={{color:c.foreground,fontSize:12}}>Page {hits[active]?.page+1}: {hits[active]?.snippet}</Text>}
       </View>}
     </View>}
+      {downloadState==="error"&&<View style={{flexDirection:"row",alignItems:"center",gap:6,flexWrap:"wrap"}}>
+        <Text style={{flex:1,minWidth:100,color:c.statusDanger}}>Could not download PDF.</Text>
+        <Button c={c} label="Retry" accessibilityLabel="Retry download" onPress={download}/>
+        <Button c={c} label="Dismiss" accessibilityLabel="Dismiss download error" onPress={()=>setDownloadState("idle")}/>
+      </View>}
       {printState==="fallback"&&<View style={{flexDirection:"row",alignItems:"center",gap:6,flexWrap:"wrap"}}>
         <Text style={{flex:1,minWidth:120,color:c.foreground}}>No print dialog? Save the PDF and print it in a PDF viewer.</Text>
         <Button c={c} label="Save PDF" onPress={()=>printer.current?.save(file.name||"document.pdf")}/>

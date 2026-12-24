@@ -198,12 +198,31 @@ export function bindPrint(node:unknown,read:()=>Promise<Uint8Array>,
     clear();
     if(!disposed)status("idle");
   }
-  function save(name:string){
-    if(!url||disposed)return;
+  function save(name:string,source=url){
+    if(!source||disposed)return;
     const a=doc.createElement("a");
-    a.download=name;
-    a.href=url;
+    a.download=name.split(/[\\/]/).pop()||"document.pdf";
+    a.href=source;
     a.click();
+  }
+  function pdfUrl(bytes:Uint8Array){
+    if(!String.fromCharCode(...bytes.subarray(0,1024)).includes("%PDF-"))throw Error("Invalid PDF");
+    return host.URL.createObjectURL(new host.Blob([bytes],{type:"application/pdf"}));
+  }
+  let downloading=false;
+  async function download(name:string,report:(s:"idle"|"loading"|"error")=>void){
+    if(disposed||downloading)return;
+    downloading=true;
+    report("loading");
+    try{
+      const bytes=await read();
+      if(disposed)return;
+      const source=pdfUrl(bytes);
+      // Let the browser take ownership even if the reader closes immediately.
+      try{save(name,source);}finally{setTimeout(()=>host.URL.revokeObjectURL(source),30000);}
+      report("idle");
+    }catch{if(!disposed)report("error");}
+    finally{downloading=false;}
   }
   async function print(){
     if(busy||disposed)return;
@@ -213,8 +232,7 @@ export function bindPrint(node:unknown,read:()=>Promise<Uint8Array>,
     try{
       const bytes=await read();
       if(disposed)return;
-      if(!String.fromCharCode(...bytes.subarray(0,1024)).includes("%PDF-"))throw Error("Invalid PDF");
-      url=host.URL.createObjectURL(new host.Blob([bytes],{type:"application/pdf"}));
+      url=pdfUrl(bytes);
       if(host.navigator.pdfViewerEnabled===false){fallback();return;}
       const target=frame=doc.createElement("iframe");
       target.title="PDF print preview";
@@ -244,7 +262,7 @@ export function bindPrint(node:unknown,read:()=>Promise<Uint8Array>,
     if(!e.repeat)void print();
   }
   el.addEventListener("keydown",key);
-  return {print,save,dismiss,dispose(){
+  return {print,save,download,dismiss,dispose(){
     disposed=true;
     el.removeEventListener("keydown",key);
     clear();
