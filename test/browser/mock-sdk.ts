@@ -10,4 +10,4 @@ export function useRpc(rpc:{name:string}){
 export { FlatList, ScrollView } from "react-native";
 export const copyText=async(text:string)=>{await navigator.clipboard.writeText(text);};
 
-export const Icon=({name}:{name:string})=>name;
+export const Icon=({name}:{name:string})=>name==="Search"?"⌕":name==="Highlighter"?"✎":"□";

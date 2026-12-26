@@ -139,6 +139,19 @@ try {
         return [rect.x+rect.width*(mode==="rotate"?1-y:x),rect.y+rect.height*(mode==="rotate"?x:y)];
       };
       const a=point("列"),b=point("合");
+      if(mode==="normal"){
+        const marker=page.getByRole("button",{name:"Highlight mode",exact:true});
+        await marker.click();
+        await page.mouse.move(...a);
+        await page.mouse.down();
+        await page.mouse.move(...b,{steps:8});
+        await page.mouse.up();
+        await page.getByTestId("pdf-highlight").first().waitFor();
+        await marker.click();
+        await page.mouse.click(...a);
+        await page.getByRole("button",{name:"Remove highlight"}).click();
+        await page.getByTestId("pdf-highlight").first().waitFor({state:"detached"});
+      }
       await page.mouse.move(...(zoom?b:a));
       await page.mouse.down();
       await page.mouse.move(...(zoom?a:b),{steps:10});
@@ -166,6 +179,14 @@ try {
       await checkToolbar(p);
       assert.equal(await p.getByLabel("Go to page").count(),0);
       assert.equal(await p.getByLabel("Show page controls").count(),0);
+      const action=name=>p.getByRole("button",{name,exact:true});
+      await action("Highlight mode").tap();
+      await tap("確",true);
+      await p.getByTestId("pdf-highlight").first().waitFor();
+      await action("Highlight mode").tap();
+      await tap("確");
+      await action("Remove highlight").tap();
+      await p.getByTestId("pdf-highlight").first().waitFor({state:"detached"});
       async function point(s){
         const rect=await target.boundingBox();
         const i=chars.indexOf(s)*5;
@@ -179,7 +200,6 @@ try {
         if(hold)await p.waitForTimeout(560);
         await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
       }
-      const action=name=>p.getByRole("button",{name,exact:true});
       async function drag(from,to,expected){
         const a=await point(from),b=await point(to);
         const fire=(type,touchPoints)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints});
@@ -851,6 +871,53 @@ try {
       }
       await p.close();
     }
+  }
+  if(engine===chromium){
+    const p=await browser.newPage({viewport:{width:530,height:850}});
+    p.setDefaultTimeout(6000);
+    await p.route("**/rpc",route=>{
+      if(route.request().postDataJSON().name!=="pdf.outline")return route.continue();
+      return route.fulfill({json:[{title:"Chapter",page:0,depth:0},{title:"Topic",page:1,depth:1},
+        {title:"Section",page:null,depth:2},{title:"Detail",page:4,depth:3},{title:"Next",page:7,depth:0}]});
+    });
+    await p.goto(url);
+    await checkPage(p,1);
+    for(const width of [360,375,390,480,530]){
+      await p.evaluate(w=>{document.querySelector("#host-panel").style.width=w+"px";},width);
+      await p.waitForTimeout(180);
+      await checkToolbar(p);
+    }
+    for(const target of [10,12]){
+      // Closing More changes the viewport height asynchronously.
+      await p.waitForFunction(()=>{
+        const bar=document.querySelector('[aria-label="Vertical document scroll"]');
+        return bar&&Math.abs(bar.getBoundingClientRect().bottom-document.querySelector("#host-panel").getBoundingClientRect().bottom)<3;
+      });
+      const bar=await p.getByLabel("Vertical document scroll").boundingBox();
+      const thumb=await p.getByTestId("pdf-scroll-thumb").boundingBox();
+      await p.mouse.click(bar.x+bar.width-5,bar.y+(target===12?bar.height-1:thumb.height/2+(bar.height-thumb.height)*0.85));
+      await checkPage(p,target);
+      await button(p,"More PDF tools").click();
+      await button(p,"Page thumbnails").click();
+      const image=p.getByLabel("Thumbnail page "+target,{exact:true});
+      await image.waitFor();
+      await p.waitForTimeout(450);
+      const box=await image.boundingBox(),pane=await p.locator("#host-panel").boundingBox();
+      const close=await button(p,"Close PDF tool").boundingBox();
+      assert.ok(box.y>=close.y+close.height&&box.y+box.height<=pane.y+pane.height,"current thumbnail clipped");
+      await button(p,"Close PDF tool").click();
+      await button(p,"More PDF tools").click();
+    }
+    await button(p,"More PDF tools").click();
+    await button(p,"Contents").click();
+    for(const title of ["Section","Topic","Chapter"])await button(p,"Collapse "+title).click();
+    assert.equal(await p.getByText("Detail",{exact:true}).count(),0);
+    await p.getByText("Next",{exact:true}).waitFor();
+    for(const title of ["Chapter","Topic","Section"])await button(p,"Expand "+title).click();
+    await p.getByText("Detail",{exact:true}).click();
+    await checkPage(p,5);
+    await p.close();
+    console.log("Thumbnails and nested outline passed");
   }
   const checkCompactToggle=async(page,name,container)=>{
     const mode=await button(page,name).boundingBox();

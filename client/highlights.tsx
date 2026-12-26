@@ -15,7 +15,7 @@ export function readAnnotations(value:unknown):Annotations|undefined{
     .map(({page,lo,hi})=>({page,lo,hi}))};
 }
 
-type State={pinching:boolean;toggle:()=>void;match:boolean;label?:string;setSelecting:(active:boolean)=>void;marks:Mark[];selected:Selection|null;select:(s:Selection|null)=>void;copy:()=>void};
+type State={marker:boolean;paint:(s:Selection)=>void;pinching:boolean;toggle:()=>void;match:boolean;label?:string;setSelecting:(active:boolean)=>void;marks:Mark[];selected:Selection|null;select:(s:Selection|null)=>void;copy:()=>void};
 const Context=createContext<State|null>(null);
 export function useSelection(){return useContext(Context)!;}
 function Action({label,title,onPress}:{label:string;title:string;onPress:()=>void}){
@@ -45,16 +45,13 @@ function Action({label,title,onPress}:{label:string;title:string;onPress:()=>voi
     <Text style={{fontSize:14,fontWeight:"600",color:"white"}}>{title}</Text>
   </Pressable>;
 }
-export function HighlightProvider({children,marks,save,setSelecting,pinching}:{pinching:boolean;setSelecting:State["setSelecting"];children:ReactNode;marks:Mark[];save:(m:Mark[])=>void}){
+export function HighlightProvider({children,marks,save,setSelecting,pinching,marker}:{marker:boolean;pinching:boolean;setSelecting:State["setSelecting"];children:ReactNode;marks:Mark[];save:(m:Mark[])=>void}){
   const [selected,setSelected]=useState<Selection|null>(null);
   const [feedback,setFeedback]=useState<{selection:Selection;label:string}|null>(null);
   const select=useCallback((s:Selection|null)=>{setSelected(s);setFeedback(null);},[]);
   const match=selected?marks.find(m=>m.page===selected.page&&m.lo===selected.lo&&m.hi===selected.hi):undefined;
-  const toggle=useCallback(()=>{
-    if(!selected)return;
-    const {page,lo,hi}=selected;
-    if(match)save(marks.filter(m=>m!==match));
-    else {
+  const paint=useCallback((selection:Selection)=>{
+      const {page,lo,hi}=selection;
       // A glyph belongs to only one marker, so every marker can be tapped and removed.
       const merged={page,lo,hi};
       const keep=marks.filter(m=>{
@@ -63,18 +60,23 @@ export function HighlightProvider({children,marks,save,setSelecting,pinching}:{p
         merged.hi=Math.max(merged.hi,m.hi);
         return false;
       });
-      if(keep.length>=limit){setFeedback({selection:selected,label:"Limit reached"});return;}
+      if(keep.length>=limit){select(selection);setFeedback({selection,label:"Limit reached"});return;}
       save([...keep,merged]);
-    }
+      select(null);
+  },[marks,save,select]);
+  const toggle=useCallback(()=>{
+    if(!selected)return;
+    if(!match)return paint(selected);
+    save(marks.filter(m=>m!==match));
     select(null);
-  },[selected,match,save,marks,select]);
+  },[selected,match,save,marks,select,paint]);
   const copy=useCallback(()=>{
     if(selected?.text)void copyText(selected.text).then(()=>setFeedback({selection:selected,label:"Copied"}),
       ()=>setFeedback({selection:selected,label:"Retry copy"}));
   },[selected]);
   const label=feedback?.selection===selected?feedback?.label:undefined;
-  const value=useMemo(()=>({marks,selected,select,copy,setSelecting,pinching,toggle,match:!!match,label}),
-    [marks,selected,select,copy,setSelecting,pinching,toggle,match,label]);
+  const value=useMemo(()=>({marker,paint,marks,selected,select,copy,setSelecting,pinching,toggle,match:!!match,label}),
+    [marker,paint,marks,selected,select,copy,setSelecting,pinching,toggle,match,label]);
   return <Context.Provider value={value}>
     {children}
     {selected&&!selected.touch&&!selected.dragging&&<View style={{flexDirection:"row",alignItems:"center",justifyContent:"center",flexWrap:"wrap",backgroundColor:"#143963"}}>

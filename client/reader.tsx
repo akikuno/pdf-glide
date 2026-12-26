@@ -34,10 +34,10 @@ function rotateBox(b:{x:number;y:number;width:number;height:number},r:number){
   return b;
 }
 const formatError=(e:unknown)=>pdfChanged(e)?"This PDF has changed. Reload the latest version.":e instanceof Error?e.message:String(e);
-function Button({icon,label,accessibilityLabel,onPress,disabled=false,c,primary=false}:{icon?:"Printer"|"Download";label:string;accessibilityLabel?:string;onPress:()=>void;disabled?:boolean;c:Colors;primary?:boolean}){
+function Button({icon,label,accessibilityLabel,onPress,disabled=false,c,primary=false}:{icon?:"Printer"|"Download"|"Search";label:string;accessibilityLabel?:string;onPress:()=>void;disabled?:boolean;c:Colors;primary?:boolean}){
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel??label} accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
     style={({pressed})=>({minHeight:40,minWidth:40,paddingHorizontal:10,justifyContent:"center",alignItems:"center",borderWidth:1,borderColor:primary?c.accent:c.border,borderRadius:7,backgroundColor:primary?c.accent:c.surface1,opacity:disabled?0.4:pressed?0.7:1})}>
-    {icon?(disabled?<ActivityIndicator size="small" color={c.foreground}/>:<Icon name={icon} size={19} color={c.foreground}/>):<Text style={{fontSize:13,fontWeight:"600",color:primary?c.accentForeground:c.foreground}}>{label}</Text>}
+    {icon?(disabled?<ActivityIndicator size="small" color={c.foreground}/>:<Icon name={icon} size={19} color={primary?c.accentForeground:c.foreground}/>):<Text style={{fontSize:13,fontWeight:"600",color:primary?c.accentForeground:c.foreground}}>{label}</Text>}
   </Pressable>;
 }
 function Message({text,c,retry,reload}:{text:string;c:Colors;retry?:()=>void;reload?:()=>void}){
@@ -201,19 +201,45 @@ function HorizontalBar({c,viewport,contentWidth,offset,scrollTo}:{c:Colors;viewp
 }
 
 type ToolPanel="contents"|"thumbnails"|"text";
-function Contents({source,c,go}:{source:Source;c:Colors;go:(page:number)=>void}){
+function Contents({source,c,go,collapsed,setCollapsed}:{collapsed:Set<number>;setCollapsed:(fn:(old:Set<number>)=>Set<number>)=>void;source:Source;c:Colors;go:(page:number)=>void}){
   const fetch=useRpc(outlineRpc);
   const q=useQuery({queryKey:["pdf-reader.outline",source.workspaceId,source.path,source.revision],queryFn:()=>fetch(source),staleTime:Infinity,gcTime:60000,retry:false});
   const recovery=useRecovery(q.error);
+  const rows=useMemo(()=>{
+    const all=q.data??[];
+    let hiddenBelow=Infinity;
+    return all.flatMap((item,index)=>{
+      if(item.depth>hiddenBelow)return [];
+      const branch=(all[index+1]?.depth??-1)>item.depth;
+      const folded=branch&&collapsed.has(index);
+      hiddenBelow=folded?item.depth:Infinity;
+      return [{...item,index,branch,folded}];
+    });
+  },[q.data,collapsed]);
   if(q.isPending)return <Message c={c} text="Loading contents…"/>;
   if(q.error)return <Message c={c} text={formatError(q.error)} reload={recovery.reload} retry={pdfChanged(q.error)?undefined:()=>void q.refetch()}/>;
   if(!q.data?.length)return <Message c={c} text="This PDF has no embedded contents. Try page thumbnails instead."/>;
-  return <FlatList style={{flex:1}} data={q.data} keyExtractor={(_,i)=>String(i)} initialNumToRender={14} windowSize={5}
-    renderItem={({item})=><Pressable accessibilityRole="button" disabled={item.page===null} onPress={()=>{if(item.page!==null)go(item.page);}}
-      style={{paddingVertical:12,paddingLeft:12+Math.min(6,item.depth)*12,paddingRight:12,borderBottomWidth:1,borderColor:c.border,flexDirection:"row",alignItems:"center",gap:10}}>
-      <Text style={{flex:1,color:c.foreground,fontSize:14}}>{item.title}</Text>
-      {item.page!==null&&<Text style={{color:c.foregroundMuted}}>{item.page+1}</Text>}
-    </Pressable>}/>;
+  return <FlatList style={{flex:1}} data={rows} keyExtractor={item=>String(item.index)} initialNumToRender={14} windowSize={5}
+    renderItem={({item})=>{
+      const toggle=()=>setCollapsed(previous=>{
+        const next=new Set(previous);
+        if(next.has(item.index))next.delete(item.index);else next.add(item.index);
+        return next;
+      });
+      return <View style={{paddingLeft:Math.min(item.depth,6)*14,paddingRight:12,borderBottomWidth:1,borderColor:c.border,flexDirection:"row",alignItems:"center"}}>
+        {item.branch?<Pressable accessibilityRole="button" accessibilityLabel={(item.folded?"Expand ":"Collapse ")+item.title}
+          accessibilityState={{expanded:!item.folded}} onPress={toggle}
+          style={{width:44,minHeight:44,alignItems:"center",justifyContent:"center"}}>
+          <Icon name={item.folded?"ChevronRight":"ChevronDown"} size={18} color={c.foreground}/>
+        </Pressable>:<View style={{width:44}}/>}
+        <Pressable accessibilityRole="button" disabled={item.page===null&&!item.branch}
+          onPress={()=>item.page===null?toggle():go(item.page)}
+          style={{flex:1,minHeight:44,paddingVertical:10,flexDirection:"row",alignItems:"center",gap:10}}>
+          <Text style={{flex:1,color:c.foreground,fontSize:14,fontWeight:item.depth===0?"600":"400"}}>{item.title}</Text>
+          {item.page!==null&&<Text style={{color:c.foregroundMuted}}>{item.page+1}</Text>}
+        </Pressable>
+      </View>;
+    }}/>;
 }
 function TextPanel({source,page,c}:{source:Source;page:number;c:Colors}){
   const fetch=useRpc(textRpc);
@@ -230,12 +256,32 @@ function TextPanel({source,page,c}:{source:Source;page:number;c:Colors}){
     <ScrollView style={{flex:1}}><Text selectable style={{color:c.foreground,fontSize:15,lineHeight:22}}>{q.data.text}</Text></ScrollView>
   </View>;
 }
+const THUMB_HEIGHT=142;
+function Thumbnails({source,pages,indexes,current,c,go}:{source:Source;pages:Dimensions[];indexes:number[];current:number;c:Colors;go:(page:number)=>void}){
+  const ref=useRef<NativeList<number>>(null);
+  const [height,setHeight]=useState(0);
+  const [content,setContent]=useState(0);
+  // Start at a valid window even if the host drops the initial scroll event.
+  // Wait for the actual list below the panel heading before positioning it.
+  const positioned=useRef(false);
+  useLayoutEffect(()=>{
+    if(positioned.current||!height||!content||!ref.current)return;
+    const offset=Math.max(0,Math.min(content-height,current*THUMB_HEIGHT-(height-THUMB_HEIGHT)/2));
+    ref.current.scrollToOffset({offset,animated:false});
+    positioned.current=true;
+  },[height,content,current]);
+  return <FlatList ref={ref} data={indexes} keyExtractor={String}
+    onLayout={e=>setHeight(e.nativeEvent.layout.height)} onContentSizeChange={(_,h)=>setContent(h)}
+    getItemLayout={(_,index)=>({index,length:THUMB_HEIGHT,offset:index*THUMB_HEIGHT})}
+    initialNumToRender={2} maxToRenderPerBatch={4} windowSize={3} style={{flex:1}}
+    renderItem={({item})=><Thumbnail c={c} source={source} index={item} page={pages[item]} go={go}/>}/>;
+}
 const Thumbnail=memo(function Thumbnail({source,index,page,c,go}:{source:Source;index:number;page:Dimensions;c:Colors;go:(page:number)=>void}){
   const render=useRpc(pageRpc);
   const q=useQuery({queryKey:["pdf-reader.page",source.workspaceId,source.path,source.revision,index,200,0],queryFn:()=>render({...source,page:index,width:200,rotation:0}),staleTime:Infinity,gcTime:20000,retry:false});
   useRecovery(q.error);
   const width=Math.min(115,116*page.width/page.height),height=Math.min(116,115*page.height/page.width);
-  return <Pressable accessibilityRole="button" accessibilityLabel={`Open page ${index+1}`} onPress={()=>go(index)} style={{height:142,flexDirection:"row",alignItems:"center",padding:10,gap:16,borderBottomWidth:1,borderColor:c.border}}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={`Open page ${index+1}`} onPress={()=>go(index)} style={{height:THUMB_HEIGHT,flexDirection:"row",alignItems:"center",padding:10,gap:16,borderBottomWidth:1,borderColor:c.border}}>
     <View style={{width:120,height:120,justifyContent:"center",alignItems:"center"}}>
       {q.data?<Image accessibilityLabel={`Thumbnail page ${index+1}`} source={{uri:`data:${q.data.mimeType};base64,${q.data.data}`}} style={{width,height,backgroundColor:"#fff"}} resizeMode="contain"/>:q.error?<Text style={{color:c.foregroundMuted}}>Preview unavailable</Text>:<ActivityIndicator color={c.accent}/>}
     </View><Text style={{color:c.foreground}}>Page {index+1}</Text>
@@ -255,7 +301,9 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   const [readySurface,setReadySurface]=useState(-1);
   const [fit,setFit]=useState(saved.fit);
   const [rotation,setRotation]=useState(saved.rotation);
+  const [marker,setMarker]=useState(false);
   const [more,setMore]=useState(false);
+  const [collapsed,setCollapsed]=useState(()=>new Set<number>());
   const [panel,setPanel]=useState<ToolPanel|null>(null);
   const list=useRef<NativeList<number>>(null);
   const horizontal=useRef<NativeScroll>(null);
@@ -496,6 +544,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   useEffect(()=>bindFind(readerNode.current,openFind),[openFind]);
   const changeSurface=(open:boolean)=>{
     if(surfaceRef.current!==surface||fullscreen===open)return;
+    setMarker(false);
     // Snapshot before unmounting either scroll view. Initial layout/scroll
     // notifications from the old native surface must not replace this anchor.
     const anchor:ReadingPosition={page:top,selected:current,fraction:fraction.current,...positionRef.current};
@@ -602,11 +651,20 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
     {viewport>=300&&fitButton}
     <Button c={c} label="+" accessibilityLabel="Zoom in" disabled={zoom>=MAX_ZOOM} onPress={()=>setZoom(v=>clampZoom(v+BUTTON_STEP))}/>
   </>;
+  const markerInMenu=viewport<(pages.length>1?390:355);
+  const markerButton=<Pressable accessibilityRole="button" accessibilityLabel="Highlight mode"
+    accessibilityState={{selected:marker}} onPress={()=>{setMarker(v=>!v);setPanel(null);if(markerInMenu)setMore(false);}}
+    style={{width:40,height:40,alignItems:"center",justifyContent:"center",backgroundColor:marker?"#ffe081":c.surface1,
+      borderColor:marker?"#d59d00":c.border,borderWidth:1,borderRadius:7}}>
+    <Icon name="Highlighter" size={19} color={marker?"#382600":c.foreground}/>
+    <View style={{width:21,height:3,marginTop:2,borderRadius:2,backgroundColor:marker?"#946000":"#efbc3c"}}/>
+  </Pressable>;
   const documentControls=<>
     {!downloadInMenu&&downloadButton}
     {!printInMenu&&printButton}
-    <Button c={c} label="Find" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else openFind();}}/>
-    <Button c={c} label="⋯" accessibilityLabel="More PDF tools" primary={more||!!panel} onPress={()=>{setMore(v=>!v);if(more)setPanel(null);}}/>
+    {!markerInMenu&&markerButton}
+    <Button c={c} label="Find" icon="Search" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else openFind();}}/>
+    <Button c={c} label="⋯" accessibilityLabel="More PDF tools" primary={more||!!panel||(markerInMenu&&marker)} onPress={()=>{setMore(v=>!v);if(more)setPanel(null);}}/>
   </>;
   const fullscreenButton=<Button c={c} disabled={downloadState==="loading"} label={fullscreen?"Exit":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>;
   const body=<View ref={printSurface} focusable style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
@@ -615,7 +673,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
         {!compact&&pageControls}
         {compact&&pages.length>1&&viewport>=360&&
           <Pressable accessibilityRole="button" accessibilityLabel="Show page controls" onPress={()=>setMore(v=>!v)}
-            style={{minHeight:40,minWidth:40,maxWidth:viewport-310,justifyContent:"center",alignItems:"center"}}>
+            style={{minHeight:40,minWidth:40,maxWidth:viewport-(markerInMenu?310:351),justifyContent:"center",alignItems:"center"}}>
             <Text numberOfLines={1} adjustsFontSizeToFit style={{color:c.foreground,fontSize:13,fontWeight:"600"}}>{current+1}/{pages.length}</Text>
           </Pressable>}
         {zoomControls}
@@ -628,6 +686,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
         {compact&&pageControls}
         {compact&&reloadButton}
         {viewport<300&&fitButton}
+        {markerInMenu&&markerButton}
         {downloadInMenu&&downloadButton}
         {printInMenu&&printButton}
         <Button c={c} label="Contents" primary={panel==="contents"} onPress={()=>setPanel(v=>v==="contents"?null:"contents")}/>
@@ -668,7 +727,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
         <Button c={c} label="Dismiss" onPress={()=>setPrintState("idle")}/>
       </View>}
     <View ref={wheelSurface} style={{flex:1,minHeight:0}} onLayout={e=>{if(surfaceRef.current===surface)setReadingHeight(Math.floor(e.nativeEvent.layout.height));}}>
-      <HighlightProvider pinching={pinching} setSelecting={setSelecting} marks={marks} save={saveMarks}>
+      <HighlightProvider marker={marker} pinching={pinching} setSelecting={setSelecting} marks={marks} save={saveMarks}>
       {viewport>0&&readingHeight>0&&<PinchViewport fullscreen={fullscreen} onActive={setPinching} width={viewport} height={readingHeight} zoom={zoom} commit={commitPinch}>
       <ScrollView onScrollBeginDrag={cancelCorrection} onContentSizeChange={w=>applyCorrection(w,NaN)} scrollEnabled={!selecting&&!pinching} ref={horizontal} horizontal nestedScrollEnabled style={{flex:1}} contentContainerStyle={{height:readingHeight}}
         showsHorizontalScrollIndicator={false} scrollEventThrottle={32} onScroll={e=>{if(surfaceRef.current===surface&&restored.current)setHorizontalOffset(e.nativeEvent.contentOffset.x);}}>
@@ -696,8 +755,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
           <Text style={{flex:1,fontSize:16,fontWeight:"600",color:c.foreground}}>{panel==="contents"?"Contents":panel==="text"?`Page ${current+1} text`:"Page thumbnails"}</Text>
           <Button c={c} label="Close" accessibilityLabel="Close PDF tool" onPress={()=>setPanel(null)}/>
         </View>
-        {panel==="contents"?<Contents c={c} source={source} go={p=>{setPanel(null);go(p);}}/>:panel==="text"?<TextPanel key={current} c={c} source={source} page={current}/>:<FlatList data={indexes} keyExtractor={i=>String(i)} initialScrollIndex={Math.min(current,Math.max(0,pages.length-Math.ceil(readingHeight/142)))} getItemLayout={(_,index)=>({index,length:142,offset:index*142})} initialNumToRender={4} maxToRenderPerBatch={2} windowSize={2} style={{flex:1}}
-          renderItem={({item})=><Thumbnail c={c} source={source} index={item} page={pages[item]} go={p=>{setPanel(null);go(p);}}/>}/>}
+        {panel==="contents"?<Contents collapsed={collapsed} setCollapsed={setCollapsed} c={c} source={source} go={p=>{setPanel(null);go(p);}}/>:panel==="text"?<TextPanel key={current} c={c} source={source} page={current}/>:<Thumbnails source={source} pages={pages} indexes={indexes} current={current} c={c} go={p=>{setPanel(null);go(p);}}/>}
       </View>}
     </View>
     {fullscreen&&<View style={{position:"absolute",top:8,right:24,zIndex:10,opacity:0.9}}>{fullscreenButton}</View>}

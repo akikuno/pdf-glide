@@ -21,11 +21,11 @@ export function SelectionLayer({enabled,...props}:Props&{enabled:boolean}){
 }
 function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[]}){
   const node=useRef<View>(null);
-  const {marks,selected,select,copy,setSelecting,pinching}=useSelection();
+  const {marker,paint,marks,selected,select,copy,setSelecting,pinching}=useSelection();
   const range=selected?.page===page?selected:null;
   const pageMarks=useMemo(()=>marks.filter(m=>m.page===page),[marks,page]);
-  const latest=useRef({range,copy});
-  latest.current={range,copy};
+  const latest=useRef({range,copy,marker,paint});
+  latest.current={range,copy,marker,paint};
   const chars=useMemo(()=>{
     const result=[];
     for(let i=0;i<glyphs.length;i+=5){
@@ -46,11 +46,13 @@ function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[
     }
     return index;
   }
-  function choose(a:number,b:number,mobile=false,dragging=false){
+  function choose(a:number,b:number,mobile=false,dragging=false,apply=false){
     const lo=Math.min(a,b),hi=Math.max(a,b);
     if(lo<0){select(null);return;}
     const text=dragging?"":chars.slice(lo,hi+1).map(c=>c.s).join("").replace(/\r\n?/g,"\n");
-    select({page,lo,hi,text,touch:mobile,dragging});
+    const value={page,lo,hi,text,touch:mobile,dragging};
+    if(apply&&latest.current.marker&&text.trim())latest.current.paint(value);
+    else select(value);
   }
   function marked(i:number){
     return pageMarks.find(m=>i>=m.lo&&i<=m.hi);
@@ -59,7 +61,7 @@ function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[
     (a,b,done)=>{
       const hit=done&&a===b?marked(a):undefined;
       if(hit)choose(hit.lo,hit.hi);
-      else choose(a,b,false,!done);
+      else choose(a,b,false,!done,done&&a!==b);
     },()=>latest.current.range&&latest.current.copy()),[chars,pageMarks,select,width,height]);
 
   // Use the initial local coordinate plus screen deltas. No asynchronous
@@ -132,7 +134,7 @@ function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[
     const t=release();
     if(!t)return;
     if(t.anchor>=0){
-      choose(Math.min(t.lo,t.end),Math.max(t.hi,t.end),true);
+      choose(Math.min(t.lo,t.end),Math.max(t.hi,t.end),true,false,true);
       return;
     }
     // A quick tap can finish before the initial web measurement returns.
@@ -212,7 +214,7 @@ function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[
     </View>;
   }
   const rows=useMemo(()=>range?strips(range):[],[range,chars]);
-  const surfaceStyle={width,height,...(Platform.OS==="web"?{touchAction:"pan-x pan-y",cursor:"text",userSelect:"none",WebkitTouchCallout:"none"}:{})};
+  const surfaceStyle={width,height,...(Platform.OS==="web"?{touchAction:"pan-x pan-y",cursor:marker?"crosshair":"text",userSelect:"none",WebkitTouchCallout:"none"}:{})};
   return <View style={{position:"absolute",top:0,left:0,width,height}}>
     <View ref={node} collapsable={false} tabIndex={-1} accessibilityLabel="Select PDF text"
       onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={cancel}
