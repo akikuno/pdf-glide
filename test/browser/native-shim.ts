@@ -4,6 +4,7 @@ import {createElement} from "react";
 import { Image as WebImage, Platform as WebPlatform, StatusBar as WebStatusBar } from "react-native-web";
 const params=new URLSearchParams(window.location.search);
 const android=params.has("android");
+export const Share={share:(data:unknown)=>(window as any).nativeShare(data)};
 export const Platform = android ? { ...WebPlatform, OS: "android" } : params.has("ios") ? {...WebPlatform,OS:"ios"} : WebPlatform;
 // Simulate a failure confined to the optional high-resolution image component.
 export const Image=params.has("failDetail")?function TestImage(props:any){

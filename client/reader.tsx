@@ -3,6 +3,7 @@ import { HighlightProvider, readAnnotations, type Annotations, type Mark } from 
 import { Detail } from "./detail";
 import { MIN_ZOOM, MAX_ZOOM, BUTTON_STEP, clampZoom } from "./zoom";
 import { PinchViewport } from "./pinch";
+import { sharePdf } from "./mobile-download";
 import { bindFind, bindPrint, bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
 import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
@@ -482,12 +483,18 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   const printer=useRef<ReturnType<typeof bindPrint>>(undefined);
   const [downloadState,setDownloadState]=useState<"idle"|"loading"|"error">("idle");
   const [printState,setPrintState]=useState<"idle"|"loading"|"error"|"fallback">("idle");
+  const mobileJob=useRef<object|null>(null);
+  useLayoutEffect(()=>{
+    setDownloadState("idle");
+    return ()=>{mobileJob.current=null;};
+  },[surface,source.workspaceId,source.path,source.revision]);
   const printSurface=useCallback((node:View|null)=>{
     readerNode.current=node;
     printer.current?.dispose();
     printer.current=undefined;
     if(node){
-      setDownloadState("idle");setPrintState("idle");
+      if(Platform.OS==="web")setDownloadState("idle");
+      setPrintState("idle");
       printer.current=bindPrint(node,()=>file.readBytes(),setPrintState);
     }
   },[file]);
@@ -496,11 +503,25 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
       if(printer.current)void printer.current.print();else setPrintState("error");
     }}/>;
   const downloadInMenu=viewport<480;
+  const mobile=Platform.OS==="ios"||Platform.OS==="android";
   function download(){
+    if(mobile){
+      if(mobileJob.current)return;
+      const job=mobileJob.current={};
+      const active=()=>mobileJob.current===job;
+      const finish=(state:"idle"|"error")=>{
+        if(!active())return;
+        mobileJob.current=null;
+        setDownloadState(state);
+      };
+      setDownloadState("loading");
+      void sharePdf(file,active).then(()=>finish("idle"),()=>finish("error"));
+      return;
+    }
     if(printer.current)void printer.current.download(file.name||"document.pdf",setDownloadState);
     else setDownloadState("error");
   }
-  const downloadButton=Platform.OS==="web"&&<Button c={c} icon="Download" label="Download" accessibilityLabel="Download PDF"
+  const downloadButton=(mobile||Platform.OS==="web")&&<Button c={c} icon="Download" label="Download" accessibilityLabel="Download PDF"
     disabled={downloadState==="loading"} onPress={download}/>;
   const printInMenu=viewport<740;
   const input={height:40,borderColor:c.border,borderRadius:7,borderWidth:1,color:c.foreground,backgroundColor:c.surface1,paddingHorizontal:10,fontSize:14};
@@ -570,7 +591,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
       </View>}
     </View>}
       {downloadState==="error"&&<View style={{flexDirection:"row",alignItems:"center",gap:6,flexWrap:"wrap"}}>
-        <Text style={{flex:1,minWidth:100,color:c.statusDanger}}>Could not download PDF.</Text>
+        <Text style={{flex:1,minWidth:100,color:c.statusDanger}}>{mobile?"Could not share PDF. Try Download in the Paseo file list.":"Could not download PDF."}</Text>
         <Button c={c} label="Retry" accessibilityLabel="Retry download" onPress={download}/>
         <Button c={c} label="Dismiss" accessibilityLabel="Dismiss download error" onPress={()=>setDownloadState("idle")}/>
       </View>}

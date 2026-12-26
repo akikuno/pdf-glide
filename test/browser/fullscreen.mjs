@@ -720,6 +720,46 @@ try {
     console.log("Original PDF print, retry, shortcuts and cleanup passed");
     await page.close();
   }
+  if(engine===chromium)for(const os of ["ios","android"]){
+    const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+    page.setDefaultTimeout(5000);
+    await page.addInitScript(()=>{
+      window.shares=[];
+      window.localUri="https://example.invalid/file.pdf";
+      window.mobileFileUrl=async()=>window.localUri;
+      window.nativeShare=async data=>window.shares.push(data);
+      window.expo={modules:{ExpoSharing:{shareAsync:async(uri,options)=>window.shares.push({uri,...options})}}};
+    });
+    await page.goto(url+"?"+os+"=1");
+    await checkPage(page,1);
+    await checkToolbar(page);
+    await button(page,"More PDF tools").tap();
+    await button(page,"Download PDF").tap();
+    await button(page,"Retry download").waitFor();
+    assert.equal(await page.evaluate(()=>window.shares.length),0);
+    const uri="file:///cache/paseo-native-attachments/123.pdf";
+    await page.evaluate(value=>{
+      window.localUri=value;
+      window.mobileFileUrl=()=>new Promise(resolve=>{window.finishRead=()=>resolve(value);});
+    },uri);
+    await button(page,"Retry download").tap();
+    assert.ok(await button(page,"Download PDF").isDisabled());
+    assert.ok(await button(page,"Enter full screen").isDisabled());
+    await page.evaluate(()=>{window.mobileFileUrl=async()=>window.localUri;window.finishRead();});
+    await page.waitForFunction(()=>window.shares.length===1);
+    assert.deepEqual(await page.evaluate(()=>window.shares[0]),{uri,mimeType:"application/pdf",UTI:"com.adobe.pdf",dialogTitle:"図 1.pdf"});
+    await page.evaluate(()=>{delete window.expo;});
+    await button(page,"Download PDF").tap();
+    if(os==="ios"){
+      await page.waitForFunction(()=>window.shares.length===2);
+      assert.deepEqual(await page.evaluate(()=>window.shares[1]),{url:uri,title:"図 1.pdf"});
+    }else{
+      await button(page,"Dismiss download error").tap();
+      assert.equal(await page.evaluate(()=>window.shares.length),1);
+    }
+    await page.close();
+    console.log("Mobile PDF share simulation passed",os);
+  }
   const checkCompactToggle=async(page,name,container)=>{
     const mode=await button(page,name).boundingBox();
     const more=await button(page,"More PDF tools").boundingBox();

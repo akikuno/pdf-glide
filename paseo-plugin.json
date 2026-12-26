@@ -1,7 +1,7 @@
 {
   "id": "paseo-pdf-reader",
   "name": "PDF Glide",
-  "description": "v0.16.0 — Read PDFs with full-document search, continuous scrolling, zoom, bookmarks, thumbnails, and an in-app full-screen reading mode.",
+  "description": "v0.17.0 — Read PDFs with full-document search, continuous scrolling, zoom, bookmarks, thumbnails, and an in-app full-screen reading mode.",
   "requirements": {
     "paseo": ">=0.13.0"
   },

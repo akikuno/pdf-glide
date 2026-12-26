@@ -5,7 +5,7 @@ import { PdfReader as Baseline } from "../../client/.reader-baseline";
 
 const queryClient=new QueryClient({defaultOptions:{queries:{retry:false}}});
 const colors={surface0:"#15171a",surface1:"#202327",border:"#454b53",foreground:"#f5f7fa",foregroundMuted:"#aab1bc",accent:"#426ed6",accentForeground:"#fff",statusDanger:"#ef7171"};
-const file={name:"図 1.pdf",path:"fixture.pdf",readBytes:async()=>{
+const file={url:async()=> (window as any).mobileFileUrl(),name:"図 1.pdf",path:"fixture.pdf",readBytes:async()=>{
   const r=await fetch("/original.pdf");
   if(!r.ok)throw Error("Read failed");
   return new Uint8Array(await r.arrayBuffer());

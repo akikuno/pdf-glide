@@ -66,6 +66,7 @@ On iPhone and Android, no separate plugin installation is needed. Connect the mo
 | --- | --- |
 | Find / Search | On desktop and web, Ctrl+F or ⌘+F opens PDF search, including in full screen. Press Enter to search all pages and Enter again for the next match. Search also matches English words split by a hyphen at a line break. |
 | ‹ / › | Previous / next match |
+| ↓ Download (iOS / Android) | Choose Save to Files on iPhone or iPad, or a file manager or storage app on Android. On narrow screens open ⋯ first. The system may suggest a generated filename. Only the original PDF is shared. |
 | ↓ Download | Save the original PDF on desktop or web. On narrow screens, open ⋯. Highlights added in the reader are excluded. |
 | 🖨 / Ctrl+P / Cmd+P | Print the original PDF on desktop or web. On narrow screens, open ⋯. If the dialog does not appear, choose Save PDF. Viewer highlights are not included. |
 | Go | Jump to the entered page |
