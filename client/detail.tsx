@@ -1,15 +1,15 @@
 ﻿import { useRecovery, pdfChanged } from "./recovery";
 import {useRpc} from "@getpaseo/plugin/client";
 import {useQueryClient} from "@tanstack/react-query";
-import {Component,memo,useLayoutEffect,useMemo,useRef,useState} from "react";
+import {Component,memo,useContext,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {Image,PixelRatio,View} from "react-native";
 import {tileRpc} from "../shared/rpc";
 import {MAX_EDGE,TILE_SIZE,tileBounds} from "../shared/tiles";
+import {PageViewport} from "./viewport";
 
 type Props={
   source:{workspaceId:string;path:string;revision:string};index:number;rotation:number;
   width:number;height:number;previewWidth:number;enabled:boolean;
-  x:number;y:number;visibleWidth:number;visibleHeight:number;
 };
 type Sources=Record<string,string>;
 
@@ -23,12 +23,31 @@ class DetailBoundary extends Component<{children:import("react").ReactNode}> {
 export function Detail(props:Props){
   const {workspaceId,path,revision}=props.source;
   // Tile coordinates are local to a single document revision.
-  return <DetailBoundary key={workspaceId+"\0"+path+"\0"+revision}><DetailGrid {...props}/></DetailBoundary>;
+  return <DetailBoundary key={workspaceId+"\0"+path+"\0"+revision}><VisibleDetail {...props}/></DetailBoundary>;
 }
 
-// The preview stays underneath. Keep overlapping tiles while scrolling, and
-// stop queuing work for the old viewport as soon as its grid changes.
-const DetailGrid=memo(function DetailGrid({source,index,rotation,width,height,previewWidth,enabled,x,y,visibleWidth,visibleHeight}:Props){
+function VisibleDetail({width,height,previewWidth,...props}:Props){
+  const {x,y,visibleWidth,visibleHeight}=useContext(PageViewport);
+  const scale=Math.min(Math.max(2,Math.min(4,PixelRatio.get())),MAX_EDGE/Math.max(width,height),
+    Math.sqrt(10000000/(Math.min(width,visibleWidth)*Math.min(height,visibleHeight))));
+  const fullWidth=Math.max(1,Math.round(width*scale)),fullHeight=Math.max(1,Math.round(height*scale));
+  if(fullWidth<=previewWidth*1.03)return null;
+  const sx=fullWidth/width,sy=fullHeight/height;
+  const firstCol=Math.floor(Math.max(0,x)*sx/TILE_SIZE);
+  const lastCol=Math.ceil(Math.min(fullWidth,(x+visibleWidth)*sx)/TILE_SIZE)-1;
+  const firstRow=Math.floor(Math.max(0,y)*sy/TILE_SIZE);
+  const lastRow=Math.ceil(Math.min(fullHeight,(y+visibleHeight)*sy)/TILE_SIZE)-1;
+  return <DetailGrid {...props} fullWidth={fullWidth} fullHeight={fullHeight} sx={sx} sy={sy}
+    firstCol={firstCol} lastCol={lastCol} firstRow={firstRow} lastRow={lastRow}/>;
+}
+
+type GridProps=Pick<Props,"source"|"index"|"rotation"|"enabled">&{
+  fullWidth:number;fullHeight:number;sx:number;sy:number;
+  firstCol:number;lastCol:number;firstRow:number;lastRow:number;
+};
+
+// Scrolls within the same grid leave all image nodes untouched.
+const DetailGrid=memo(function DetailGrid({source,index,rotation,enabled,fullWidth,fullHeight,sx,sy,firstCol,lastCol,firstRow,lastRow}:GridProps){
   const render=useRpc(tileRpc);
   const recovery=useRecovery();
   const rpc=useRef(render);
@@ -37,25 +56,16 @@ const DetailGrid=memo(function DetailGrid({source,index,rotation,width,height,pr
   const {workspaceId,path,revision}=source;
   const retained=useRef<Sources>({});
   const [sources,setSources]=useState(retained.current);
-  const scale=Math.min(Math.max(2,Math.min(4,PixelRatio.get())),MAX_EDGE/Math.max(width,height),
-    Math.sqrt(10000000/(Math.min(width,visibleWidth)*Math.min(height,visibleHeight))));
-  const fullWidth=Math.max(1,Math.round(width*scale)),fullHeight=Math.max(1,Math.round(height*scale));
-  const sx=fullWidth/width,sy=fullHeight/height;
-  const firstCol=Math.floor(Math.max(0,x)*sx/TILE_SIZE);
-  const lastCol=Math.ceil(Math.min(fullWidth,(x+visibleWidth)*sx)/TILE_SIZE)-1;
-  const firstRow=Math.floor(Math.max(0,y)*sy/TILE_SIZE);
-  const lastRow=Math.ceil(Math.min(fullHeight,(y+visibleHeight)*sy)/TILE_SIZE)-1;
-  const needed=fullWidth>previewWidth*1.03;
   const tiles=useMemo(()=>{
     const result=[];
-    if(needed)for(let row=firstRow;row<=lastRow;row++)for(let col=firstCol;col<=lastCol;col++){
+    for(let row=firstRow;row<=lastRow;row++)for(let col=firstCol;col<=lastCol;col++){
       const tile={fullWidth,fullHeight,row,col};
       const key=[index,rotation,fullWidth,fullHeight,row,col].join("/");
       const distance=Math.abs(row-(firstRow+lastRow)/2)+Math.abs(col-(firstCol+lastCol)/2);
       result.push({tile,key,distance,bounds:tileBounds(tile)});
     }
     return result.sort((a,b)=>a.distance-b.distance);
-  },[index,rotation,fullWidth,fullHeight,firstRow,lastRow,firstCol,lastCol,needed]);
+  },[index,rotation,fullWidth,fullHeight,firstRow,lastRow,firstCol,lastCol]);
   useLayoutEffect(()=>{
     let stopped=false;
     // Keep a snapshot for the next grid even if React batches image updates.
@@ -95,8 +105,12 @@ const DetailGrid=memo(function DetailGrid({source,index,rotation,width,height,pr
     const timer=setTimeout(()=>void refine(),160);
     return ()=>{stopped=true;clearTimeout(timer);};
   },[workspaceId,path,revision,index,rotation,tiles,cache,enabled,recovery]);
-  return <>{tiles.map(({key,bounds:b})=>sources[key]?
-    <View key={key} pointerEvents="none" style={{position:"absolute",overflow:"hidden",left:b.left/sx,top:b.top/sy,width:Math.min(TILE_SIZE,b.fullWidth-b.left)/sx,height:Math.min(TILE_SIZE,b.fullHeight-b.top)/sy}}>
-      <Image testID="pdf-detail" accessible={false} source={{uri:sources[key]}} resizeMode="stretch" style={{position:"absolute",left:(b.x-b.left)/sx,top:(b.y-b.top)/sy,width:b.width/sx,height:b.height/sy}}/>
-    </View>:null)}</>;
+  return <>{tiles.map(({key,bounds})=>sources[key]?
+    <TileImage key={key} {...bounds} sx={sx} sy={sy} uri={sources[key]}/>:null)}</>;
+});
+
+const TileImage=memo(function TileImage({sx,sy,uri,...b}:ReturnType<typeof tileBounds>&{sx:number;sy:number;uri:string}){
+  return <View pointerEvents="none" style={{position:"absolute",overflow:"hidden",left:b.left/sx,top:b.top/sy,width:Math.min(TILE_SIZE,b.fullWidth-b.left)/sx,height:Math.min(TILE_SIZE,b.fullHeight-b.top)/sy}}>
+    <Image testID="pdf-detail" accessible={false} source={{uri}} resizeMode="stretch" style={{position:"absolute",left:(b.x-b.left)/sx,top:(b.y-b.top)/sy,width:b.width/sx,height:b.height/sy}}/>
+  </View>;
 });

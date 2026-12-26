@@ -11,11 +11,12 @@ import { execFileSync } from "node:child_process";
 import { performance } from "node:perf_hooks";
 
 const dir=await mkdtemp(join(tmpdir(),"pdf-glide-web-"));
-const baselinePath=resolve("client/.reader-baseline.tsx");
+const baselinePath=join(dir,"client","reader.tsx");
 let browser,server,shutdownReader;
 try {
-  const baseline=execFileSync("git",["show","54ca11fa94c4d79d65c3835bcb219c8ef975e0e2:client/reader.tsx"],{encoding:"utf8"});
-  await writeFile(baselinePath,baseline);
+  // Benchmark the complete v0.18.0 client, including its original child components.
+  const archive=execFileSync("git",["archive","d9a0777a517702e24db53e33965888974e9d5110","client","shared"]);
+  execFileSync("tar",["-xf","-","-C",dir],{input:archive});
   await build({entryPoints:["server/documents.ts"],outdir:dir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"}});
   const api=await import(pathToFileURL(join(dir,"documents.cjs")).href);
   shutdownReader=api.shutdownReader;
@@ -30,7 +31,8 @@ try {
   const xref=Buffer.byteLength(pdf);
   pdf+="xref\n0 "+offsets.length+"\n0000000000 65535 f \n"+offsets.slice(1).map(o=>String(o).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<< /Size "+offsets.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n";
   await writeFile(join(dir,"fixture.pdf"),pdf);
-  await build({entryPoints:["test/browser/harness.tsx"],outfile:join(dir,"bundle.js"),bundle:true,platform:"browser",jsx:"automatic",define:{"process.env.NODE_ENV":'"production"'},alias:{"react-native":resolve("test/browser/native-shim.ts")},plugins:[{name:"fixture-sdk",setup(b){
+  await build({entryPoints:["test/browser/harness.tsx"],nodePaths:[resolve("node_modules")],outfile:join(dir,"bundle.js"),bundle:true,platform:"browser",jsx:"automatic",define:{"process.env.NODE_ENV":'"production"'},alias:{"react-native":resolve("test/browser/native-shim.ts")},plugins:[{name:"fixture-sdk",setup(b){
+    b.onResolve({filter:/\.reader-baseline$/},()=>({path:baselinePath}));
     b.onResolve({filter:/^@getpaseo\/plugin(?:\/client(?:\/ui)?)?$/},()=>({path:resolve("test/browser/mock-sdk.ts")}));
   }}]});
   const bundle=await readFile(join(dir,"bundle.js"));
@@ -290,7 +292,7 @@ try {
   const button=(page,name)=>page.getByRole("button",{name,exact:true});
   const checkPage=async(page,n)=>{
     await pageLabel(page,n).waitFor({state:"visible",timeout:15000});
-    const indicator=page.url().includes("baseline=1")?page.getByText(n+" / 12",{exact:true}):page.getByLabel("PDF toolbar, page "+n+" of 12",{exact:true});
+    const indicator=page.getByLabel("PDF toolbar, page "+n+" of 12",{exact:true});
     await indicator.waitFor({state:"visible",timeout:15000});
   };
   if(engine===chromium){
@@ -817,6 +819,39 @@ try {
     }
     console.log("Scrollbar passed");
   }
+  if(engine===chromium){
+    // Move within the first page without crossing a tile or page boundary.
+    for(const version of ["baseline","candidate"]){
+      const p=await browser.newPage({viewport:{width:1200,height:850}});
+      await p.goto(url+"?measureScroll=1"+(version==="baseline"?"&baseline=1":""));
+      await checkPage(p,1);
+      await p.waitForTimeout(900);
+      const before=stats.page;
+      const renders=await p.evaluate(async()=>{
+        const view=[...document.querySelectorAll("div")].find(el=>el.scrollHeight>el.clientHeight+1500&&
+          ["scroll","auto"].includes(getComputedStyle(el).overflowY));
+        const start=window.firstPageRenders;
+        for(let i=1;i<=20;i++){
+          view.scrollTop=i*10;
+          await new Promise(r=>setTimeout(r,82));
+        }
+        await new Promise(r=>setTimeout(r,500));
+        if(!start||view.scrollTop!==200)throw Error("Scroll measurement setup failed");
+        return window.firstPageRenders-start;
+      });
+      console.log("Scroll passed",version,"first page image renders",renders,"page requests",stats.page-before);
+      if(version==="candidate"){
+        assert.ok(renders<=2,"scroll re-rendered the visible page image");
+        assert.equal(stats.page,before,"scroll re-requested page images");
+        await p.mouse.move(200,300);
+        await p.mouse.wheel(0,420);
+        await p.getByLabel("Select PDF text",{exact:true}).nth(1).waitFor({timeout:5000});
+        assert.equal(await p.getByLabel("Select PDF text",{exact:true}).count(),2);
+        console.log("Selection across page boundary passed");
+      }
+      await p.close();
+    }
+  }
   const checkCompactToggle=async(page,name,container)=>{
     const mode=await button(page,name).boundingBox();
     const more=await button(page,"More PDF tools").boundingBox();
@@ -923,7 +958,7 @@ try {
   // Compare normal reading in alternating fresh client contexts, with a warm
   // daemon cache. This measures the browser path, not mobile native hardware.
   const readings={baseline:[],candidate:[]};
-  for(let i=0;i<4;i++){
+  for(let i=0;i<10;i++){
     for(const version of i%2?["candidate","baseline"]:["baseline","candidate"]){
       const ctx=await browser.newContext({viewport:{width:1200,height:850}});
       const page=await ctx.newPage();
@@ -944,6 +979,5 @@ try {
   await browser?.close();
   if(server)await new Promise(r=>server.close(r));
   shutdownReader?.();
-  await rm(baselinePath,{force:true});
   await rm(dir,{recursive:true,force:true});
 }

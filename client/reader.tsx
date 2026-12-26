@@ -6,6 +6,7 @@ import { PinchViewport } from "./pinch";
 import { sharePdf } from "./mobile-download";
 import { bindScrollbar, bindFind, bindPrint, bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
+import { PageViewport } from "./viewport";
 import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { FlatList, ScrollView, Icon, copyText } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData,useQuery,useQueryClient } from "@tanstack/react-query";
@@ -93,7 +94,7 @@ export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
   </View>;
 }
 
-const Page=memo(function Page({index,source,width,height,viewport,x,y,visibleWidth,visibleHeight,boxes,active,c,enabled,rotation,restorePreview}:{index:number;source:Source;width:number;height:number;viewport:number;x:number;y:number;visibleWidth:number;visibleHeight:number;boxes:Hit[];active:Hit|undefined;c:Colors;enabled:boolean;rotation:number;restorePreview:boolean}){
+const Page=memo(function Page({index,source,width,height,viewport,visible,boxes,active,c,enabled,rotation,restorePreview}:{index:number;source:Source;width:number;height:number;viewport:number;visible:boolean;boxes:Hit[];active:Hit|undefined;c:Colors;enabled:boolean;rotation:number;restorePreview:boolean}){
   const render=useRpc(pageRpc);
   const cache=useQueryClient();
   // Do not scan query-cache entries for ordinary page loads or fast scrolling.
@@ -113,15 +114,13 @@ const Page=memo(function Page({index,source,width,height,viewport,x,y,visibleWid
   const recovery=useRecovery(q.error);
   const imageSource=useMemo(()=>q.data ? {uri:`data:${q.data.mimeType??"image/png"};base64,${q.data.data}`} : undefined,[q.data]);
   // Adjacent pages can prefetch their raster. Only visible pages need glyphs or tiles.
-  const visible=x<width&&y<height&&x+visibleWidth>0&&y+visibleHeight>0;
   const body=<View style={{width,height,backgroundColor:"#fff",position:"relative",overflow:"hidden"}}>
     {imageSource?<Image accessibilityLabel={`PDF page ${index+1}`} source={imageSource} style={{width,height}} resizeMode="stretch"/>:
      q.error?<Message c={{...c,surface1:"#fff",foreground:"#182230",accent:"#2056a8",accentForeground:"#fff"} as Colors} text={formatError(q.error)} reload={recovery.reload} retry={pdfChanged(q.error)?undefined:()=>void q.refetch()}/>:
      <View style={{flex:1,alignItems:"center",justifyContent:"center"}}><ActivityIndicator color="#52687d"/></View>}
     {visible&&q.data&&!q.isPlaceholderData&&
-      <Detail enabled={enabled} source={source} index={index} rotation={rotation} width={width} height={height} previewWidth={q.data.width}
-        x={x} y={y} visibleWidth={visibleWidth} visibleHeight={visibleHeight}/>}
-    {visible&&q.data&&<SelectionLayer x={x} y={y} visibleWidth={visibleWidth} visibleHeight={visibleHeight} enabled={enabled} source={source} index={index} width={width} height={height} rotation={rotation}/>}
+      <Detail enabled={enabled} source={source} index={index} rotation={rotation} width={width} height={height} previewWidth={q.data.width}/>}
+    {visible&&q.data&&<SelectionLayer enabled={enabled} source={source} index={index} width={width} height={height} rotation={rotation}/>}
     {q.data&&boxes.map(hit=>hit.boxes.map((box,i)=>{const b=rotateBox(box,rotation);return <View key={hit.start+":"+i} pointerEvents="none" style={{position:"absolute",left:b.x*width,top:b.y*height,width:Math.max(2,b.width*width),height:Math.max(2,b.height*height),backgroundColor:active?.page===index&&active.start===hit.start?"rgba(255,153,38,0.52)":"rgba(255,225,38,0.40)",borderWidth:active?.page===index&&active.start===hit.start?1:0,borderColor:"#dc6900"}}/>;}))}
   </View>;
   return <View style={{height:height+LABEL_HEIGHT+PAGE_GAP,width:viewport,alignItems:"center",paddingBottom:PAGE_GAP}}>
@@ -264,8 +263,6 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   const [verticalOffset,setVerticalOffset]=useState(0);
   const [horizontalOffset,setHorizontalOffset]=useState(saved.x);
   const [top,setTop]=useState(saved.page);
-  const [bottom,setBottom]=useState(saved.page);
-  const [prefetch,setPrefetch]=useState<{first:number;last:number}|null>(null);
   const [viewport,setViewport]=useState(0);
   const [zoom,setZoom]=useState(saved.zoom);
   const detachWheel=useRef<(() => void)|undefined>(undefined);
@@ -315,12 +312,6 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
     while(low<high){const middle=Math.ceil((low+high)/2);if(layout.rows[middle].offset<=y)low=middle;else high=middle-1;}
     return low;
   },[layout]);
-  useEffect(()=>{
-    setPrefetch(null);
-    const timer=setTimeout(()=>setPrefetch({first:Math.max(0,top-1),last:Math.min(pages.length-1,Math.max(bottom,current)+1)}),250);
-    return()=>clearTimeout(timer);
-  },[current,top,bottom,pages.length,layout.width]);
-  useEffect(()=>{setBottom(indexAt((layout.rows[current]?.offset??0)+Math.max(0,readingHeight-12)));},[readingHeight,layout,indexAt,current]);
   const indexes=useMemo(()=>pages.map((_,i)=>i),[pages]);
   const byPage=useMemo(()=>{
     const map=new Map<number,Hit[]>();
@@ -336,11 +327,20 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
       setCurrent(index);
       setVerticalOffset(row.offset+fraction.current*row.length);
       setTop(index);
-      setBottom(indexAt(row.offset+Math.max(0,Math.min(row.height-10,y*row.height))+Math.max(0,readingHeight-12)));
       if(restored.current)remember({page:index,selected:index,fraction:fraction.current,...positionRef.current});
     }
-  },[layout,pages.length,viewport,indexAt,readingHeight,remember]);
+  },[layout,pages.length,viewport,remember]);
   const previousLayout=useRef(layout);
+  const lastRow=layout.rows[layout.rows.length-1];
+  const totalHeight=lastRow.offset+lastRow.length;
+  // A jump near the end can be clamped without another native scroll event.
+  // While restoring or resizing, project the anchor into the new layout first.
+  const target=restoreTarget.current;
+  const projectedY=readySurface!==surface
+    ?layout.rows[target.page].offset+target.fraction*layout.rows[target.page].length
+    :previousLayout.current!==layout?layout.rows[top].offset+fraction.current*layout.rows[top].length:verticalOffset;
+  const viewY=Math.max(0,Math.min(projectedY,totalHeight-readingHeight));
+  const viewX=Math.max(0,Math.min(horizontalOffset,overflow));
   // Anchor to a page, not a fraction of the whole document: labels and gaps do not scale.
   const pinchAnchor=useRef<{page:number;u:number;v:number;x:number;y:number}|null>(null);
   // Android can clamp a scroll command to the previous content size.
@@ -362,15 +362,14 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
     if(!restored.current)return;
     cancelCorrection();
     if(next===zoom){
-      scrollToX(horizontalOffset+x-end.x);
-      const last=layout.rows[layout.rows.length-1];
-      const offset=Math.max(0,Math.min(last.offset+last.length-readingHeight,verticalOffset+y-end.y));
+      scrollToX(viewX+x-end.x);
+      const offset=Math.max(0,Math.min(totalHeight-readingHeight,viewY+y-end.y));
       list.current?.scrollToOffset({offset,animated:false});
       return;
     }
-    const absoluteY=verticalOffset+y;
+    const absoluteY=viewY+y;
     const page=indexAt(absoluteY),row=layout.rows[page];
-    pinchAnchor.current={page,x:end.x,y:end.y,u:(horizontalOffset+x-contentWidth/2)/row.width,
+    pinchAnchor.current={page,x:end.x,y:end.y,u:(viewX+x-contentWidth/2)/row.width,
       v:(absoluteY-row.offset-LABEL_HEIGHT)/row.height};
     setZoom(next);
   }
@@ -406,15 +405,20 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
         list.current?.scrollToOffset({offset,animated:false});
         fraction.current=anchor.fraction;
         setVerticalOffset(offset);
-        setTop(anchor.page);setBottom(indexAt(offset+Math.max(0,readingHeight-12)));setCurrent(anchor.selected);
+        setTop(anchor.page);setCurrent(anchor.selected);
         scrollToX(anchor.x);previousLayout.current=layout;restored.current=true;setReadySurface(surface);
       },30);
       return()=>clearTimeout(frame);
     }
     if(previousLayout.current!==layout){previousLayout.current=layout;go(top,fraction.current*layout.rows[top].length/layout.rows[top].height);}
-  },[layout,viewport,readingHeight,go,top,surface,scrollToX,indexAt]);
+  },[layout,viewport,readingHeight,go,top,surface,scrollToX]);
   const positionRef=useRef({zoom,fit,rotation,x:horizontalOffset});
   positionRef.current={zoom,fit,rotation,x:horizontalOffset};
+  const saveMarks=useCallback((next:Mark[])=>{
+    setMarks(next);
+    remember({page:top,selected:current,fraction:fraction.current,...positionRef.current,
+      annotations:{revision:source.revision,marks:next}});
+  },[top,current,remember,source.revision]);
   useEffect(()=>{if(restored.current)remember({page:top,selected:current,fraction:fraction.current,...positionRef.current});},[top,current,zoom,fit,rotation,horizontalOffset,remember]);
   // Admit new requests only after a fling settles. Cached images remain visible.
   const [flinging,setFlinging]=useState(false);
@@ -435,7 +439,6 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
     setTop(low);
     const actual=low;
     fraction.current=Math.max(0,Math.min(1,(y-layout.rows[low].offset)/layout.rows[low].length));
-    setBottom(indexAt(y+Math.max(0,e.nativeEvent.layoutMeasurement.height-24)));
     if(e.nativeEvent.contentOffset.y+e.nativeEvent.layoutMeasurement.height>=e.nativeEvent.contentSize.height-8)low=pages.length-1;
     setCurrent(low);
     if(restored.current)remember({page:actual,selected:low,fraction:fraction.current,...positionRef.current});
@@ -503,7 +506,6 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
     clearTimeout(motion.current.timer);
     motion.current={at:0,y:0,timer:undefined};
     setFlinging(false);
-    setPrefetch(null);
     setViewport(0);
     setReadingHeight(0);
     setPanel(null);setMore(false);setSelecting(false);setPinching(false);
@@ -524,6 +526,22 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
   },[cancelCorrection]);
   const setPinching=useCallback((value:boolean)=>{lock("pinch",value);showPinch(value);},[lock]);
   const setSelecting=useCallback((value:boolean)=>{lock("selection",value);showSelection(value);},[lock]);
+  const view=useMemo(()=>({x:viewX,y:viewY,width:viewport,height:readingHeight}),
+    [viewX,viewY,viewport,readingHeight,layout,surface]);
+  // Tie permission to prefetch to this exact viewport, never the previous stop.
+  const [settled,setSettled]=useState<typeof view>();
+  const loadingAllowed=!panel&&!flinging&&!pinching;
+  useEffect(()=>{
+    if(!loadingAllowed||readySurface!==surface||!view.width||!view.height||totalHeight<=view.height||pages.length<2)return;
+    const timer=setTimeout(()=>setSettled(view),250);
+    return ()=>clearTimeout(timer);
+  },[view,loadingAllowed,readySurface,surface,totalHeight,pages.length]);
+  const prefetch=settled===view;
+  // Exclude a trailing gap at the top and a page label alone at the bottom.
+  const first=prefetch?indexAt(view.y+PAGE_GAP):0;
+  const edge=view.y+view.height-LABEL_HEIGHT;
+  const end=prefetch?indexAt(edge):0;
+  const last=layout.rows[end].offset<edge?end:end-1;
   const compact=viewport<700;
   const printer=useRef<ReturnType<typeof bindPrint>>(undefined);
   const [downloadState,setDownloadState]=useState<"idle"|"loading"|"error">("idle");
@@ -650,25 +668,27 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
         <Button c={c} label="Dismiss" onPress={()=>setPrintState("idle")}/>
       </View>}
     <View ref={wheelSurface} style={{flex:1,minHeight:0}} onLayout={e=>{if(surfaceRef.current===surface)setReadingHeight(Math.floor(e.nativeEvent.layout.height));}}>
-      <HighlightProvider pinching={pinching} setSelecting={setSelecting} marks={marks} save={next=>{
-        setMarks(next);
-        remember({page:top,selected:current,fraction:fraction.current,...positionRef.current,
-          annotations:{revision:source.revision,marks:next}});
-      }}>
+      <HighlightProvider pinching={pinching} setSelecting={setSelecting} marks={marks} save={saveMarks}>
       {viewport>0&&readingHeight>0&&<PinchViewport fullscreen={fullscreen} onActive={setPinching} width={viewport} height={readingHeight} zoom={zoom} commit={commitPinch}>
       <ScrollView onScrollBeginDrag={cancelCorrection} onContentSizeChange={w=>applyCorrection(w,NaN)} scrollEnabled={!selecting&&!pinching} ref={horizontal} horizontal nestedScrollEnabled style={{flex:1}} contentContainerStyle={{height:readingHeight}}
         showsHorizontalScrollIndicator={false} scrollEventThrottle={32} onScroll={e=>{if(surfaceRef.current===surface&&restored.current)setHorizontalOffset(e.nativeEvent.contentOffset.x);}}>
         <View style={{width:contentWidth,height:readingHeight,flexShrink:0}}>
           <FlatList showsVerticalScrollIndicator={false} onScrollBeginDrag={cancelCorrection} onContentSizeChange={(_,h)=>applyCorrection(NaN,h)} scrollEnabled={!selecting&&!pinching} ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialScrollIndex={indexAt(Math.min(layout.rows[restoreTarget.current.page].offset,Math.max(0,(layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length)-readingHeight)))} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
             nestedScrollEnabled keyboardShouldPersistTaps="handled" onScroll={scroll} getItemLayout={(_,index)=>({index,offset:layout.rows[index].offset,length:layout.rows[index].length})}
-            renderItem={({item})=><Page index={item} source={source} width={layout.rows[item].width} height={layout.rows[item].height} rotation={rotation} viewport={contentWidth} c={c} restorePreview={surface>0&&readySurface!==surface}
-              x={horizontalOffset-(contentWidth-layout.rows[item].width)/2} y={verticalOffset-layout.rows[item].offset-LABEL_HEIGHT}
-              visibleWidth={viewport} visibleHeight={readingHeight}
-              boxes={byPage.get(item)??EMPTY_HITS} active={hits[active]?.page===item?hits[active]:undefined}
-              enabled={!panel&&!flinging&&(item===current||(item>=top&&item<=bottom)||(prefetch!==null&&item>=prefetch.first&&item<=prefetch.last&&item>=top-1&&item<=bottom+1))}/>}/>
+            renderItem={({item})=>{
+              const {width,height,offset}=layout.rows[item];
+              const x=view.x-(contentWidth-width)/2,y=view.y-offset-LABEL_HEIGHT;
+              const visible=x<width&&y<height&&x+view.width>0&&y+view.height>0;
+              const adjacent=prefetch&&(item===first-1||item===last+1);
+              return <PageViewport.Provider value={{x,y,visibleWidth:view.width,visibleHeight:view.height}}>
+                <Page index={item} source={source} width={width} height={height} rotation={rotation} viewport={contentWidth}
+                  c={c} restorePreview={surface>0&&readySurface!==surface} visible={visible} enabled={loadingAllowed&&(visible||adjacent)}
+                  boxes={byPage.get(item)??EMPTY_HITS} active={hits[active]?.page===item?hits[active]:undefined}/>
+              </PageViewport.Provider>;
+            }}/>
         </View>
       </ScrollView></PinchViewport>}
-      {viewport>0&&!selecting&&!pinching&&!panel&&<VerticalBar height={readingHeight} total={layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length} offset={verticalOffset}
+      {viewport>0&&!selecting&&!pinching&&!panel&&<VerticalBar height={readingHeight} total={totalHeight} offset={viewY}
         scrollTo={offset=>{cancelCorrection();list.current?.scrollToOffset({offset,animated:false});}}/>}
       </HighlightProvider>
       {panel&&<View style={{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:c.surface0}}>

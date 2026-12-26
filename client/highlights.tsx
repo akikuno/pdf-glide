@@ -1,4 +1,4 @@
-﻿import {createContext,useCallback,useContext,useRef,useState,type ReactNode} from "react";
+﻿import {createContext,useCallback,useContext,useMemo,useRef,useState,type ReactNode} from "react";
 import {Pressable,Text,View,Share,Platform} from "react-native";
 import {webShare} from "./web";
 import {copyText} from "@getpaseo/plugin/client/ui";
@@ -50,7 +50,7 @@ export function HighlightProvider({children,marks,save,setSelecting,pinching}:{p
   const [feedback,setFeedback]=useState<{selection:Selection;label:string}|null>(null);
   const select=useCallback((s:Selection|null)=>{setSelected(s);setFeedback(null);},[]);
   const match=selected?marks.find(m=>m.page===selected.page&&m.lo===selected.lo&&m.hi===selected.hi):undefined;
-  function toggle(){
+  const toggle=useCallback(()=>{
     if(!selected)return;
     const {page,lo,hi}=selected;
     if(match)save(marks.filter(m=>m!==match));
@@ -67,13 +67,15 @@ export function HighlightProvider({children,marks,save,setSelecting,pinching}:{p
       save([...keep,merged]);
     }
     select(null);
-  }
-  function copy(){
+  },[selected,match,save,marks,select]);
+  const copy=useCallback(()=>{
     if(selected?.text)void copyText(selected.text).then(()=>setFeedback({selection:selected,label:"Copied"}),
       ()=>setFeedback({selection:selected,label:"Retry copy"}));
-  }
+  },[selected]);
   const label=feedback?.selection===selected?feedback?.label:undefined;
-  return <Context.Provider value={{marks,selected,select,copy,setSelecting,pinching,toggle,match:!!match,label}}>
+  const value=useMemo(()=>({marks,selected,select,copy,setSelecting,pinching,toggle,match:!!match,label}),
+    [marks,selected,select,copy,setSelecting,pinching,toggle,match,label]);
+  return <Context.Provider value={value}>
     {children}
     {selected&&!selected.touch&&!selected.dragging&&<View style={{flexDirection:"row",alignItems:"center",justifyContent:"center",flexWrap:"wrap",backgroundColor:"#143963"}}>
       {label==="Limit reached"&&<Text style={{color:"white"}}>200 highlight limit</Text>}

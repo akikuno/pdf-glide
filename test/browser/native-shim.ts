@@ -13,5 +13,11 @@ export const Image=params.has("failDetail")?function TestImage(props:any){
     throw new TypeError("Cannot read property 'id' of undefined");
   }
   return createElement(WebImage,props);
+}:params.has("measureScroll")?function CountedImage(props:any){
+  if(props.accessibilityLabel==="PDF page 1"){
+    const w=window as any;
+    w.firstPageRenders=(w.firstPageRenders??0)+1;
+  }
+  return createElement(WebImage,props);
 }:WebImage;
 export const StatusBar = android ? { currentHeight: 36 } : WebStatusBar;

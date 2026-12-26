@@ -1,13 +1,15 @@
 ﻿import { useRecovery } from "./recovery";
-import {useEffect,useMemo,useRef} from "react";
+import {useContext,useEffect,useMemo,useRef} from "react";
 import {View,Platform,type GestureResponderEvent} from "react-native";
 import {useRpc} from "@getpaseo/plugin/client";
 import {useSelection,TouchMenu,type Mark} from "./highlights";
 import {useQuery} from "@tanstack/react-query";
 import {selectionRpc} from "../shared/rpc";
 import {bindSelection,bindTextDrag} from "./web";
+import {PageViewport} from "./viewport";
 
-type Props={x:number;y:number;visibleWidth:number;visibleHeight:number;source:{workspaceId:string;path:string;revision:string};index:number;width:number;height:number;rotation:number};
+type Props={source:{workspaceId:string;path:string;revision:string};index:number;width:number;height:number;rotation:number};
+type Strip={l:number;t:number;r:number;b:number};
 export function SelectionLayer({enabled,...props}:Props&{enabled:boolean}){
   const {source,index}=props;
   const fetch=useRpc(selectionRpc);
@@ -17,7 +19,7 @@ export function SelectionLayer({enabled,...props}:Props&{enabled:boolean}){
   // Keep existing selection and highlights visible while a fling pauses new RPCs.
   return q.data?.glyphs.length?<Overlay {...props} glyphs={q.data.glyphs}/>:null;
 }
-function Overlay({index:page,width,height,rotation,glyphs,x:viewX,y:viewY,visibleWidth,visibleHeight}:Props&{glyphs:number[]}){
+function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[]}){
   const node=useRef<View>(null);
   const {marks,selected,select,copy,setSelecting,pinching}=useSelection();
   const range=selected?.page===page?selected:null;
@@ -144,7 +146,7 @@ function Overlay({index:page,width,height,rotation,glyphs,x:viewX,y:viewY,visibl
   }
   // Merge adjacent glyphs on each line and redraw from indices after rotation.
   function strips(m:Mark){
-    const rows:{l:number;t:number;r:number;b:number}[]=[];
+    const rows:Strip[]=[];
     for(let i=m.lo;i<=m.hi&&i<chars.length;i++){
       const {l,t,r,b}=chars[i];
       if(r<=l||b<=t)continue;
@@ -209,23 +211,7 @@ function Overlay({index:page,width,height,rotation,glyphs,x:viewX,y:viewY,visibl
         width:20,height:20,borderRadius:10,borderTopRightRadius:first?0:10,borderTopLeftRadius:first?10:0,backgroundColor:"#087e80"}}/>
     </View>;
   }
-  const rows=range?strips(range):[];
-  function menu(){
-    if(!range?.touch||range.dragging||!rows.length)return null;
-    const l=Math.max(0,viewX),r=Math.min(width,viewX+visibleWidth);
-    const t=Math.max(0,viewY),b=Math.min(height,viewY+visibleHeight);
-    const visible=rows.filter(row=>row.b>t&&row.t<b&&row.r>l&&row.l<r);
-    if(!visible.length||b-t<44)return null;
-    const anchor=visible[0],w=Math.min(254,r-l);
-    const left=Math.max(l,Math.min(r-w,(anchor.l+anchor.r-w)/2));
-    const above=Math.min(...visible.map(row=>row.t))-52;
-    const below=Math.max(...visible.map(row=>row.b))+32;
-    const top=above>=t?above:below+44<=b?below:b-44;
-    // Keep the initial touch target mounted throughout the pinch.
-    return <View style={{position:"absolute",top,left,width:w,opacity:pinching?0:1}}>
-      <TouchMenu available={w} all={()=>choose(0,chars.length-1,true)}/>
-    </View>;
-  }
+  const rows=useMemo(()=>range?strips(range):[],[range,chars]);
   const surfaceStyle={width,height,...(Platform.OS==="web"?{touchAction:"pan-x pan-y",cursor:"text",userSelect:"none",WebkitTouchCallout:"none"}:{})};
   return <View style={{position:"absolute",top:0,left:0,width,height}}>
     <View ref={node} collapsable={false} tabIndex={-1} accessibilityLabel="Select PDF text"
@@ -233,6 +219,30 @@ function Overlay({index:page,width,height,rotation,glyphs,x:viewX,y:viewY,visibl
       style={surfaceStyle as import("react-native").ViewStyle}/>
     {yellow.map((s,i)=><View key={"m"+i} testID="pdf-highlight" pointerEvents="none" style={{position:"absolute",left:s.l,top:s.t,width:s.r-s.l,height:s.b-s.t,backgroundColor:"rgba(255,207,24,0.46)"}}/>)}
     {rows.map((s,i)=><View key={i} testID="pdf-selection" pointerEvents="none" style={{position:"absolute",left:s.l,top:s.t,width:s.r-s.l,height:s.b-s.t,backgroundColor:range?.touch?"rgba(26,164,155,0.30)":"rgba(39,136,255,0.34)"}}/>)}
-    {handle(true)}{handle(false)}{menu()}
+    {handle(true)}{handle(false)}
+    {range?.touch&&!range.dragging&&rows.length>0&&<SelectionMenu rows={rows} width={width} height={height}
+      pinching={pinching} all={()=>choose(0,chars.length-1,true)}/>}
+  </View>;
+}
+
+function SelectionMenu({rows,width,height,pinching,all}:{rows:Strip[];width:number;height:number;pinching:boolean;all:()=>void}){
+  const {x,y,visibleWidth,visibleHeight}=useContext(PageViewport);
+  const l=Math.max(0,x),r=Math.min(width,x+visibleWidth);
+  const t=Math.max(0,y),b=Math.min(height,y+visibleHeight);
+  if(b-t<44||r<=l)return null;
+  let anchor:Strip|undefined,above=Infinity,below=-Infinity;
+  for(const row of rows){
+    if(row.b<=t||row.t>=b||row.r<=l||row.l>=r)continue;
+    anchor??=row;
+    above=Math.min(above,row.t-52);
+    below=Math.max(below,row.b+32);
+  }
+  if(!anchor)return null;
+  const w=Math.min(254,r-l);
+  const left=Math.max(l,Math.min(r-w,(anchor.l+anchor.r-w)/2));
+  const top=above>=t?above:below+44<=b?below:b-44;
+  // Keep the initial touch target mounted throughout the pinch.
+  return <View style={{position:"absolute",top,left,width:w,opacity:pinching?0:1}}>
+    <TouchMenu available={w} all={all}/>
   </View>;
 }

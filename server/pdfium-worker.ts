@@ -249,11 +249,14 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit, enco
       if (!pixels) throw new Error("Not enough memory to render the page");
       const bitmap = module._FPDFBitmap_CreateEx(width, height, BGRA, pixels, width * 4);
       try {
+        // PDFium ignores a null bitmap, which would leave the buffer's old heap contents to be
+        // encoded as the page.
+        if (!bitmap) throw new Error("Not enough memory to render the page");
         module._FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffff);
         module._FPDF_RenderPageBitmap(bitmap, page, -(clip?.x??0), -(clip?.y??0), clip?.fullWidth??width, clip?.fullHeight??height, rotation, RENDER_FLAGS);
         return encode(Buffer.from(module.HEAPU8.buffer,module.HEAPU8.byteOffset+pixels,size),width,height,maxBytes,!!clip);
       } finally {
-        module._FPDFBitmap_Destroy(bitmap);
+        if (bitmap) module._FPDFBitmap_Destroy(bitmap);
         module.wasmExports.free(pixels);
       }
     });
@@ -265,6 +268,8 @@ export function pdfiumWorkerMain(port: MessagePort, init: PdfiumWorkerInit, enco
         const count = module._FPDFText_CountChars(textPage);
         if (count <= 0) return { text: "" };
         const buffer = module.wasmExports.malloc((count + 1) * 2);
+        // Without this check PDFium would write the text at address zero.
+        if (!buffer) throw new Error("Not enough memory to read the page text");
         try {
           const length = module._FPDFText_GetText(textPage, 0, count, buffer);
           return { text: length > 0 ? utf16.decode(module.HEAPU8.subarray(buffer, buffer + (length - 1) * 2)) : "" };

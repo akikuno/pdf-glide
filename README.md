@@ -17,6 +17,7 @@ A PDF-only file panel for [Paseo](https://github.com/getpaseo/paseo). Read PDFs 
 - Load the document outline (PDF bookmarks), page thumbnails and selectable/copyable page text on demand.
 - Fit the whole page, rotate by 90°, and restore the reading position, zoom, rotation and horizontal position on reload.
 - Enter or leave full screen in Paseo with one button; use Escape on desktop/web or Android Back to exit.
+- Keep page images stable while scrolling and reuse extracted text for repeat searches. Opaque grayscale pages can use single-channel PNG without losing detail.
 - Render visible pages first, prefetch adjacent pages, cache rendered images in bounded memory, and reload when the PDF changes.
 - Responsive React Native interface for desktop, web, iPhone and Android; no Office converter or external PDF command required.
 

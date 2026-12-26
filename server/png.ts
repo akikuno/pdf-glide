@@ -15,10 +15,28 @@ export function encodeLosslessPng(data: Buffer, width: number, height: number): 
 // Serialized into the worker together with the PDFium entry point.
 export function encodeRgb(data: Buffer, width: number, height: number,
   {crc32, deflateSync, constants}: Pick<typeof import("node:zlib"), "crc32"|"deflateSync"|"constants">): Buffer {
-  const rows = Buffer.allocUnsafe((width * 3 + 1) * height);
+  // Opaque grayscale pages need only one channel. Check every pixel:
+  // even a single colored annotation must keep the original RGB path.
+  let gray = true;
+  for (let i = 0; i < width * height * 4; i += 4) {
+    if (data[i] !== data[i+1] || data[i] !== data[i+2] || data[i+3] !== 255) {
+      gray = false;
+      break;
+    }
+  }
+  const rows = Buffer.allocUnsafe((width * (gray ? 1 : 3) + 1) * height);
   let src = 0, dst = 0;
   for (let y = 0; y < height; y++) {
     rows[dst++] = 1; // Sub filter: difference from previous pixel in this row.
+    if (gray) {
+      let prev = 0;
+      for (let x = 0; x < width; x++, src += 4) {
+        const value = data[src];
+        rows[dst++] = value - prev;
+        prev = value;
+      }
+      continue;
+    }
     let prevR = 0, prevG = 0, prevB = 0;
     for (let x = 0; x < width; x++, src += 4) {
       let r = data[src], g = data[src + 1], b = data[src + 2];
@@ -39,7 +57,7 @@ export function encodeRgb(data: Buffer, width: number, height: number,
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
-  header[8] = 8; header[9] = 2; // 8-bit RGB
+  header[8] = 8; header[9] = gray ? 0 : 2; // 8-bit grayscale or RGB
   function chunk(type: string, body: Buffer) {
     const result = Buffer.allocUnsafe(body.length + 12);
     result.writeUInt32BE(body.length, 0);

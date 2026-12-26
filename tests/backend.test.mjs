@@ -10,11 +10,24 @@ import { build } from "esbuild";
 // Exercise the same bundled worker arrangement the Paseo host uses.
 const buildDir=await mkdtemp(join(tmpdir(),"pdf-reader-build-"));
 await build({entryPoints:["server/documents.ts","server/png.ts","shared/search.ts","server/paths.ts","server/pdfium-worker.ts"],outdir:buildDir,platform:"node",format:"cjs",bundle:true,target:"node22",outExtension:{".js":".cjs"},logLevel:"warning"});
-const {openDocument,renderPage,searchDocument,documentOutline,pageText,pageSelection,readerStats,shutdownReader}=await import(pathToFileURL(join(buildDir,"server/documents.cjs")).href);
+const {openDocument,renderPage,searchDocument,documentOutline,pageText,pageSelection,readerStats,shutdownReader,textCacheStats,textCacheLimit,SEARCH_MAX_PAGES}=await import(pathToFileURL(join(buildDir,"server/documents.cjs")).href);
 const {pdfiumWorkerMain}=await import(pathToFileURL(join(buildDir,"server/pdfium-worker.cjs")).href);
 const {findText}=await import(pathToFileURL(join(buildDir,"shared/search.cjs")).href);
 const {resolvePdf}=await import(pathToFileURL(join(buildDir,"server/paths.cjs")).href);
 const {encodeLosslessPng}=await import(pathToFileURL(join(buildDir,"server/png.cjs")).href);
+test("grayscale PNG is lossless and preserves isolated color and transparency",()=>{
+  const width=127,height=51,data=Buffer.alloc(width*height*4,255);
+  for(let i=0;i<data.length;i+=4)data[i]=data[i+1]=data[i+2]=(i*13)%256;
+  for(const channel of [-1,1,2,3]){
+    const input=Buffer.from(data);
+    if(channel>=0)input[input.length-4+channel]--;
+    const result=encodeLosslessPng(input,width,height);
+    const rgb=PNG.sync.write({width,height,data:input},{colorType:2,deflateLevel:1,filterType:1});
+    assert.deepEqual(PNG.sync.read(result).data,PNG.sync.read(rgb).data);
+    if(channel>=0)assert.deepEqual(result,rgb);
+  }
+});
+
 test("fast PNG encoder preserves exact bytes including alpha compositing and row boundaries",()=>{
   for(const [width,height] of [[1,1],[17,9],[192,128],[1280,720]]){
     const data=Buffer.alloc(width*height*4);
@@ -49,6 +62,21 @@ const root=await mkdtemp(join(tmpdir(),"reader-test-"));
 const outside=await mkdtemp(join(tmpdir(),"reader-outside-"));
 await writeFile(join(root,"sample.pdf"),fixture(["Knockout phenotype. Knockout.","Landscape control.","Phenotype KO."]));
 await writeFile(join(outside,"secret.pdf"),fixture(["not in workspace"]));
+test("dense antialiased text on white paper stays lossless",async()=>{
+  const lines=Array.from({length:54},(_,i)=>") Tj 0 -12 Td (A long paragraph in a PDF document, with repeated words and numbers "+i);
+  await writeFile(join(root,"dense-type.pdf"),fixture(["Heading) Tj /F1 9 Tf ("+lines.join("")]));
+  const {revision}=await openDocument(root,"dense-type.pdf");
+  const page=await renderPage(root,"dense-type.pdf",revision,0,1400,0);
+  assert.equal(page.mimeType,"image/png");
+  assert.equal(page.width,1400);
+  // A small colored figure on the same page must not force a large RGB PNG.
+  const colored="Heading) Tj /F1 9 Tf ("+lines.join("")+") Tj ET 1 0 0 rg 500 50 20 20 re f BT (";
+  await writeFile(join(root,"dense-color.pdf"),fixture([colored]));
+  const doc=await openDocument(root,"dense-color.pdf");
+  const mixed=await renderPage(root,"dense-color.pdf",doc.revision,0,1400,0);
+  assert.equal(mixed.mimeType,"image/jpeg");
+});
+
 test("literal, case-insensitive, whitespace-aware search",()=>{
   assert.deepEqual(findText("A+B a+b AAB","A+B").map(x=>x.start),[0,4]);
   assert.equal(findText("Gene\r\nexpression","gene expression").length,1);
@@ -467,6 +495,154 @@ test("the worker closes kept handles in order and never reuses them across docum
     await ok(render("d",0));
     fail=new WebAssembly.RuntimeError("unreachable");
     assert.deepEqual((await call(render("d",0))).failure,{kind:"fatal",message:"unreachable"});
+  }finally{delete globalThis.__pdfGlideFake;}
+});
+async function searchAll(path,rev,query){
+  const hits=[],batches=[];
+  let next=0,skip=0,total=0;
+  while(next!==null){
+    const r=await searchDocument(root,path,rev,next,query,skip);
+    hits.push(...r.hits);total+=r.totalOnBatch;batches.push(r.scanned);
+    next=r.next;skip=r.nextSkip;
+  }
+  return {hits,total,batches};
+}
+test("later searches and the text panel reuse extracted page text",async()=>{
+  shutdownReader();
+  const path="text-cache.pdf";
+  const pages=Array.from({length:8},(_,i)=>i===3?"Needle on page four":"Filler page "+i);
+  await writeFile(join(root,path),fixture(pages));
+  const {revision:rev}=await openDocument(root,path);
+  const loads=async()=>{const s=await readerStats();return [s.pageLoads,s.textLoads];};
+  assert.deepEqual(textCacheStats(),{pages:0,chars:0});
+  // The first search parses every page once.
+  const first=await searchAll(path,rev,"needle");
+  assert.deepEqual(first.hits.map(h=>h.page),[3]);
+  assert.deepEqual(await loads(),[8,8]);
+  const texts=[];
+  for(let i=0;i<8;i++)texts.push((await pageText(root,path,rev,i)).text);
+  assert.deepEqual(await loads(),[8,8],"the text panel parsed a page again");
+  assert.deepEqual(textCacheStats(),{pages:8,chars:texts.reduce((sum,text)=>sum+text.length,0)});
+  // Another query needs PDFium only for the highlight boxes of the page it matches.
+  assert.deepEqual((await searchAll(path,rev,"missing")).hits,[]);
+  assert.deepEqual(await loads(),[8,8],"a search without matches parsed a page again");
+  const filler=await searchAll(path,rev,"page 6");
+  assert.deepEqual(filler.hits.map(h=>h.page),[6]);
+  assert.deepEqual(await loads(),[9,9]);
+  // Results from held text equal those of a reader that holds nothing.
+  const again=await searchAll(path,rev,"needle");
+  shutdownReader();
+  assert.deepEqual(textCacheStats(),{pages:0,chars:0});
+  const fresh=await searchAll(path,rev,"needle");
+  assert.deepEqual(again.hits,first.hits);
+  assert.deepEqual(fresh.hits,first.hits);
+  for(let i=0;i<8;i++)assert.equal((await pageText(root,path,rev,i)).text,texts[i]);
+  // Another document never sees this text, and replaces it.
+  await writeFile(join(root,"text-cache-other.pdf"),fixture(["Other filler","Needle elsewhere"]));
+  const other=await openDocument(root,"text-cache-other.pdf");
+  assert.deepEqual((await searchAll("text-cache-other.pdf",other.revision,"needle")).hits.map(h=>h.page),[1]);
+  assert.equal(textCacheStats().pages,2);
+  assert.deepEqual((await searchAll(path,rev,"needle")).hits,first.hits);
+  // A changed file is refused although its old text is held, and its new text is what is searched.
+  await writeFile(join(root,path),fixture(["Rewritten needle","No match here"]));
+  await assert.rejects(searchDocument(root,path,rev,0,"needle"),/changed/);
+  await assert.rejects(pageText(root,path,rev,3),/changed/);
+  const changed=await openDocument(root,path);
+  assert.deepEqual((await searchAll(path,changed.revision,"needle")).hits.map(h=>h.page),[0]);
+  assert.match((await pageText(root,path,changed.revision,0)).text,/Rewritten/);
+});
+test("held page text stays within its limit and keeps the first pages",async()=>{
+  shutdownReader();
+  const path="text-limit.pdf";
+  await writeFile(join(root,path),fixture(Array.from({length:5},(_,i)=>"Limited text "+i)));
+  const {revision:rev}=await openDocument(root,path);
+  const length=(await pageText(root,path,rev,0)).text.length;
+  shutdownReader();
+  const limit=textCacheLimit.chars;
+  textCacheLimit.chars=length*3+1;
+  try{
+    const first=await searchAll(path,rev,"text");
+    assert.deepEqual(textCacheStats(),{pages:3,chars:length*3});
+    const before=await readerStats();
+    // Pages past the limit are read again; the result does not depend on what is held.
+    assert.deepEqual(await searchAll(path,rev,"text"),first);
+    assert.deepEqual(first.hits.map(h=>h.page),[0,1,2,3,4]);
+    assert.deepEqual(textCacheStats(),{pages:3,chars:length*3});
+    const after=await readerStats();
+    assert.equal(after.pageLoads-before.pageLoads,5);
+    assert.equal(after.pageLoads-after.pageCloses,1);
+  }finally{textCacheLimit.chars=limit;}
+});
+test("a search goes past its batch only while nothing waits, within the page limit",async()=>{
+  shutdownReader();
+  const path="search-batch.pdf";
+  const count=SEARCH_MAX_PAGES+20;
+  await writeFile(join(root,path),fixture(Array.from({length:count},(_,i)=>i===2?"Early needle":i===count-10?"Late needle tail":"Filler")));
+  const {revision:rev}=await openDocument(root,path);
+  const spans=batches=>batches.map((end,i)=>end-(i?batches[i-1]:0));
+  // Before any text is held, every RPC still scans at least one batch and never passes the limit.
+  const cold=await searchAll(path,rev,"tail");
+  assert.deepEqual(cold.hits.map(h=>h.page),[count-10]);
+  assert.equal(cold.batches.at(-1),count);
+  for(const [i,span] of spans(cold.batches).entries())
+    assert.ok(span<=SEARCH_MAX_PAGES&&(span>=6||i===cold.batches.length-1),"batch of "+span+" pages");
+  assert.equal(textCacheStats().pages,count);
+  // With the text held, a search without early matches takes two round trips instead of one per six pages.
+  const warm=await searchAll(path,rev,"tail");
+  assert.deepEqual(warm.hits,cold.hits);
+  assert.deepEqual(warm.batches,[SEARCH_MAX_PAGES,count]);
+  // The first RPC returns its batch at once when it has matches to show; later ones go on.
+  const early=await searchAll(path,rev,"needle");
+  assert.deepEqual(early.hits.map(h=>h.page),[2,count-10]);
+  assert.deepEqual(early.batches,[6,6+SEARCH_MAX_PAGES,count]);
+  // A waiting request ends the RPC after the usual batch.
+  const search=searchDocument(root,path,rev,0,"tail");
+  const waiting=readerStats();
+  const result=await search;
+  await waiting;
+  assert.deepEqual([result.scanned,result.next,result.hits.length],[6,6,0]);
+  // A later RPC stops at the page limit too, and counting goes on like finding.
+  const limited=await searchDocument(root,path,rev,6,"tail",0,true);
+  assert.deepEqual([limited.scanned,limited.next,limited.totalOnBatch],[6+SEARCH_MAX_PAGES,6+SEARCH_MAX_PAGES,0]);
+  const rest=await searchDocument(root,path,rev,limited.next,"tail",0,true);
+  assert.deepEqual([rest.scanned,rest.next,rest.totalOnBatch],[count,null,1]);
+});
+test("the worker reports a missing bitmap or buffer instead of using it",async()=>{
+  const calls=[];
+  let memory=true,bitmap=1,encoded=0;
+  globalThis.__pdfGlideFake={HEAPU8:new Uint8Array(4096),FS:{},wasmExports:{malloc:()=>memory?8:0,free(p){calls.push("free "+p);}},
+    _FPDF_InitLibrary(){},_FPDF_GetLastError:()=>0,_FPDF_GetPageCount:()=>1,_FPDF_LoadMemDocument:()=>1,_FPDF_CloseDocument(){},
+    _FPDF_LoadPage:()=>2,_FPDF_ClosePage(){calls.push("closePage");},
+    _FPDFText_LoadPage:()=>3,_FPDFText_ClosePage(){calls.push("closeText");},_FPDFText_CountChars:()=>5,
+    _FPDFText_GetText(page,start,count,buffer){calls.push("getText "+buffer);return 0;},
+    _FPDFBitmap_CreateEx:()=>bitmap,_FPDFBitmap_FillRect(b){calls.push("fill "+b);},
+    _FPDF_RenderPageBitmap(b){calls.push("render "+b);},_FPDFBitmap_Destroy(b){calls.push("destroy "+b);},
+  };
+  const waiting=new Map();
+  let deliver,id=0;
+  const port={on(_,handler){deliver=handler;},postMessage(response){waiting.get(response.id)(response);waiting.delete(response.id);}};
+  try{
+    pdfiumWorkerMain(port,{glue:"async()=>globalThis.__pdfGlideFake",importMeta:"a",defineProperty:"b",wasm:{}},()=>{encoded++;return {mimeType:"image/png",length:1,data:"x"};});
+    const call=request=>new Promise(resolve=>{waiting.set(++id,resolve);deliver({id,request});});
+    const since=()=>calls.splice(0);
+    const render={op:"render",key:"a",index:0,width:4,height:4,maxBytes:1000};
+    assert.equal((await call({op:"open",key:"a",bytes:new Uint8Array(8)})).ok,true);
+    // Without a bitmap nothing is drawn, so the buffer's old contents must not become the page.
+    bitmap=0;
+    assert.deepEqual((await call(render)).failure,{kind:"error",message:"Not enough memory to render the page"});
+    assert.deepEqual(since(),["free 8","closePage"]);
+    assert.equal(encoded,0);
+    bitmap=1;
+    assert.equal((await call(render)).ok,true);
+    assert.deepEqual(since(),["fill 1","render 1","destroy 1","free 8"]);
+    assert.equal(encoded,1);
+    // Without a buffer PDFium is never asked to write the text.
+    memory=false;
+    assert.deepEqual((await call({op:"text",key:"a",index:0})).failure,{kind:"error",message:"Not enough memory to read the page text"});
+    assert.deepEqual(since(),["closeText","closePage"]);
+    memory=true;
+    assert.deepEqual((await call({op:"text",key:"a",index:0})).value,{text:""});
+    assert.deepEqual(since(),["getText 8","free 8"]);
   }finally{delete globalThis.__pdfGlideFake;}
 });
 test.after(async()=>{shutdownReader();await rm(root,{recursive:true,force:true});await rm(outside,{recursive:true,force:true});await rm(buildDir,{recursive:true,force:true});});

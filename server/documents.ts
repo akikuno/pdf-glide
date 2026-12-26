@@ -66,6 +66,24 @@ function rasterKey(path: string, revision: string, index: number, targetWidth: n
   const width = !clip && size && pageScale(turned(size, rotation), targetWidth).capped ? "max" : targetWidth;
   return JSON.stringify([path, revision, index, width, rotation, clip]);
 }
+// Page text of the document searched last, so another query, the rest of a count and the text
+// panel do not parse its pages again. A document too long for the limit keeps its first pages;
+// dropping older ones would make every sequential scan miss.
+let texts: { id: string; pages: Map<number, string>; chars: number } | undefined;
+// At most 8 MiB of two-byte strings. Only tests change the limit.
+export const textCacheLimit = { chars: 4_000_000 };
+async function textOf(doc: Entry, index: number): Promise<string> {
+  const id = documentId(doc.path, doc.revision);
+  const cached = texts?.id === id ? texts.pages.get(index) : undefined;
+  if (cached !== undefined) return cached;
+  const { text } = await pdfium({ op: "text", key: doc.key, index });
+  if (texts?.id !== id) texts = { id, pages: new Map(), chars: 0 };
+  if (texts.chars + text.length <= textCacheLimit.chars) {
+    texts.pages.set(index, text);
+    texts.chars += text.length;
+  }
+  return text;
+}
 let current: Entry | undefined;
 let serial = 0;
 let idleTimer: NodeJS.Timeout | undefined;
@@ -74,6 +92,7 @@ function releaseCaches() {
   geometry.clear();
   cacheBytes=0;
   continuation=undefined;
+  texts=undefined;
 }
 let pending = 0;
 let queue: Promise<unknown> = Promise.resolve();
@@ -207,26 +226,36 @@ export function pageText(root:string,path:string,revision:string,index:number) {
   return execute(async()=>{
     const doc=await load(root,path,revision);
     ensurePage(doc,index);
-    const {text}=await pdfium({op:"text",key:doc.key,index});
+    const text=await textOf(doc,index);
     return {text:text.slice(0,200000),truncated:text.length>200000};
   });
 }
 // One bounded continuation. Interleaved searches can fall back to the public skip cursor.
 let continuation: {key:string; index:number; query:string; skip:number; text:string; start:number} | undefined;
+// One search RPC always scans SEARCH_BATCH pages. It goes on, up to SEARCH_MAX_PAGES, only while
+// no other request waits for PDFium and the time allowance lasts, so pages whose text is already
+// extracted take one round trip rather than one per batch and a render never waits longer than
+// before. A search's first RPC returns as before once it has matches to show.
+export const SEARCH_MAX_PAGES = 240;
+const SEARCH_EXTRA_MS = 80;
 export function searchDocument(root:string,path:string,revision:string,from:number,query:string,skip=0,countOnly=false) {
   return execute(async () => {
     const doc = await load(root,path,revision);
     ensurePage(doc,from);
     const hits: Hit[] = [];
     // Return up to 200 hits per RPC; a cursor resumes within very dense pages.
-    const end = Math.min(doc.count, from+SEARCH_BATCH);
+    const started = Date.now();
+    const first = from===0 && skip===0;
+    const extend = (index:number) => index<from+SEARCH_MAX_PAGES && pending===1 && !(first && hits.length>0) &&
+      Date.now()-started<SEARCH_EXTRA_MS;
     let totalOnBatch=0;
-    for (let index=from; index<end; index++) {
+    let index=from;
+    for (; index<doc.count && (index<from+SEARCH_BATCH || extend(index)); index++) {
       const offset = index===from ? skip : 0;
       const resume = continuation?.key===doc.key && continuation.index===index &&
         continuation.query===query && continuation.skip===offset ? continuation : undefined;
       continuation = undefined;
-      const {text} = resume ?? await pdfium({op:"text",key:doc.key,index});
+      const text = resume?.text ?? await textOf(doc,index);
       const {matches:slice, count, next} = searchSlice(text,query,resume?.start??0,resume?0:offset,200-hits.length,countOnly);
       if (slice.length) {
         const {boxes} = await pdfium({op:"boxes",key:doc.key,index,ranges:slice.map(x=>[x.start,x.count])});
@@ -240,7 +269,7 @@ export function searchDocument(root:string,path:string,revision:string,from:numb
       }
       if(hits.length===200) return {hits,totalOnBatch,next:index+1<doc.count?index+1:null,nextSkip:0,scanned:index+1};
     }
-    return {hits,totalOnBatch,next:end<doc.count?end:null,nextSkip:0,scanned:end};
+    return {hits,totalOnBatch,next:index<doc.count?index:null,nextSkip:0,scanned:index};
   });
 }
 
@@ -248,5 +277,9 @@ export function searchDocument(root:string,path:string,revision:string,from:numb
 // with each worker.
 export function readerStats() {
   return execute(() => pdfium({ op: "stats" }));
+}
+// The page text held for the document searched last.
+export function textCacheStats() {
+  return { pages: texts?.pages.size ?? 0, chars: texts?.chars ?? 0 };
 }
 export function shutdownReader(){current=undefined;clearTimeout(idleTimer);releaseCaches();shutdownPdfium();}
