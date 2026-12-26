@@ -4,7 +4,7 @@ import { Detail } from "./detail";
 import { MIN_ZOOM, MAX_ZOOM, BUTTON_STEP, clampZoom } from "./zoom";
 import { PinchViewport } from "./pinch";
 import { sharePdf } from "./mobile-download";
-import { bindFind, bindPrint, bindWheelZoom } from "./web";
+import { bindScrollbar, bindFind, bindPrint, bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
 import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { FlatList, ScrollView, Icon, copyText } from "@getpaseo/plugin/client/ui";
@@ -131,6 +131,51 @@ const Page=memo(function Page({index,source,width,height,viewport,x,y,visibleWid
 });
 
 // A persistent, draggable track also works on platforms that hide native scroll indicators.
+function VerticalBar({height,total,offset,scrollTo}:{height:number;total:number;offset:number;scrollTo:(y:number)=>void}){
+  const drag=useRef({pageY:0,top:0});
+  const overflow=total-height;
+  const rail=useRef<View>(null);
+  const thumb=Math.min(height-8,Math.max(38,height*height/total));
+  const travel=height-thumb;
+  const progress=Math.max(0,Math.min(1,offset/overflow));
+  const top=travel*progress;
+  const move=(y:number)=>scrollTo(Math.max(0,Math.min(1,y/travel))*overflow);
+  function start(locationY:number,pageY:number){
+    const inside=locationY>=top&&locationY<=top+thumb;
+    const initial=inside?top:Math.max(0,Math.min(travel,locationY-thumb/2));
+    drag.current={pageY,top:initial};
+    if(!inside)move(initial);
+  }
+  const update=(y:number)=>move(drag.current.top+y-drag.current.pageY);
+  const wheelOffset=useRef(offset);
+  useLayoutEffect(()=>{wheelOffset.current=offset;},[offset]);
+  const actions={start,update,wheel:(delta:number)=>{
+    wheelOffset.current=Math.max(0,Math.min(overflow,wheelOffset.current+delta));
+    scrollTo(wheelOffset.current);
+  }};
+  const latest=useRef(actions);
+  useLayoutEffect(()=>{latest.current=actions;});
+  const visible=height>=24&&overflow>0;
+  useLayoutEffect(()=>bindScrollbar(rail.current,(local,y)=>latest.current.start(local,y),
+    y=>latest.current.update(y),delta=>latest.current.wheel(delta)),[visible]);
+  if(!visible)return null;
+  const touch=Platform.OS!=="web"||(globalThis as {matchMedia?:(q:string)=>{matches:boolean}}).matchMedia?.("(pointer: coarse)")?.matches;
+  return <View ref={rail} pointerEvents={touch?"box-none":"auto"} accessibilityRole="adjustable" accessibilityLabel="Vertical document scroll"
+    accessibilityValue={{min:0,max:100,now:Math.round(100*progress)}}
+    accessibilityActions={[{name:"increment"},{name:"decrement"}]}
+    onAccessibilityAction={e=>scrollTo(Math.max(0,Math.min(overflow,offset+(e.nativeEvent.actionName==="increment"?1:-1)*height*.9)))}
+    style={{position:"absolute",right:0,top:0,height,width:touch?22:14}}>
+    <View pointerEvents="none" style={{position:"absolute",top:0,right:1,width:10,height,backgroundColor:"rgba(128,128,128,0.22)",borderRadius:5}}/>
+    <View pointerEvents="auto" onStartShouldSetResponder={()=>Platform.OS!=="web"}
+      onResponderTerminationRequest={()=>false}
+      onResponderGrant={e=>start(top,e.nativeEvent.pageY)}
+      onResponderMove={e=>{if(e.nativeEvent.touches.length===1)update(e.nativeEvent.pageY);}}
+      style={{position:"absolute",top,height:thumb,width:"100%",...(Platform.OS==="web"?{touchAction:"none"}:{})}}>
+      <View pointerEvents="none" testID="pdf-scroll-thumb" style={{position:"absolute",right:1,height:thumb,width:10,borderRadius:5,backgroundColor:"#697785",borderWidth:1,borderColor:"rgba(255,255,255,0.8)"}}/>
+    </View>
+  </View>;
+}
+
 function HorizontalBar({c,viewport,contentWidth,offset,scrollTo}:{c:Colors;viewport:number;contentWidth:number;offset:number;scrollTo:(x:number)=>void}){
   const overflow=contentWidth-viewport;
   const [track,setTrack]=useState(0);
@@ -614,7 +659,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
       <ScrollView onScrollBeginDrag={cancelCorrection} onContentSizeChange={w=>applyCorrection(w,NaN)} scrollEnabled={!selecting&&!pinching} ref={horizontal} horizontal nestedScrollEnabled style={{flex:1}} contentContainerStyle={{height:readingHeight}}
         showsHorizontalScrollIndicator={false} scrollEventThrottle={32} onScroll={e=>{if(surfaceRef.current===surface&&restored.current)setHorizontalOffset(e.nativeEvent.contentOffset.x);}}>
         <View style={{width:contentWidth,height:readingHeight,flexShrink:0}}>
-          <FlatList onScrollBeginDrag={cancelCorrection} onContentSizeChange={(_,h)=>applyCorrection(NaN,h)} scrollEnabled={!selecting&&!pinching} ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialScrollIndex={indexAt(Math.min(layout.rows[restoreTarget.current.page].offset,Math.max(0,(layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length)-readingHeight)))} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
+          <FlatList showsVerticalScrollIndicator={false} onScrollBeginDrag={cancelCorrection} onContentSizeChange={(_,h)=>applyCorrection(NaN,h)} scrollEnabled={!selecting&&!pinching} ref={list} data={indexes} keyExtractor={i=>String(i)} style={{flex:1}} initialScrollIndex={indexAt(Math.min(layout.rows[restoreTarget.current.page].offset,Math.max(0,(layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length)-readingHeight)))} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} scrollEventThrottle={60}
             nestedScrollEnabled keyboardShouldPersistTaps="handled" onScroll={scroll} getItemLayout={(_,index)=>({index,offset:layout.rows[index].offset,length:layout.rows[index].length})}
             renderItem={({item})=><Page index={item} source={source} width={layout.rows[item].width} height={layout.rows[item].height} rotation={rotation} viewport={contentWidth} c={c} restorePreview={surface>0&&readySurface!==surface}
               x={horizontalOffset-(contentWidth-layout.rows[item].width)/2} y={verticalOffset-layout.rows[item].offset-LABEL_HEIGHT}
@@ -623,6 +668,8 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
               enabled={!panel&&!flinging&&(item===current||(item>=top&&item<=bottom)||(prefetch!==null&&item>=prefetch.first&&item<=prefetch.last&&item>=top-1&&item<=bottom+1))}/>}/>
         </View>
       </ScrollView></PinchViewport>}
+      {viewport>0&&!selecting&&!pinching&&!panel&&<VerticalBar height={readingHeight} total={layout.rows.at(-1)!.offset+layout.rows.at(-1)!.length} offset={verticalOffset}
+        scrollTo={offset=>{cancelCorrection();list.current?.scrollToOffset({offset,animated:false});}}/>}
       </HighlightProvider>
       {panel&&<View style={{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:c.surface0}}>
         <View style={{padding:8,borderBottomWidth:1,borderColor:c.border,flexDirection:"row",alignItems:"center",gap:8}}>
@@ -633,7 +680,7 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginF
           renderItem={({item})=><Thumbnail c={c} source={source} index={item} page={pages[item]} go={p=>{setPanel(null);go(p);}}/>}/>}
       </View>}
     </View>
-    {fullscreen&&<View style={{position:"absolute",top:8,right:10,zIndex:10,opacity:0.9}}>{fullscreenButton}</View>}
+    {fullscreen&&<View style={{position:"absolute",top:8,right:24,zIndex:10,opacity:0.9}}>{fullscreenButton}</View>}
     {viewport>0&&<HorizontalBar c={c} viewport={viewport} contentWidth={contentWidth} offset={horizontalOffset} scrollTo={scrollToX}/>}
   </View>;
   if(!fullscreen)return body;

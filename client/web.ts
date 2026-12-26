@@ -53,6 +53,30 @@ export function bindSelection(node:unknown, nearest:(x:number,y:number,start:boo
   return ()=>{for(const [name,fn] of Object.entries(listeners))el.removeEventListener(name,fn);};
 }
 
+// Capture on the fixed rail so crossing a page's text layer cannot steal the drag.
+export function bindScrollbar(node:unknown,start:(local:number,y:number)=>void,move:(y:number)=>void,wheel:(delta:number)=>void){
+  const el=node as Surface;
+  if(Platform.OS!=="web"||!el?.addEventListener)return;
+  let id:number|undefined;
+  function down(e:Pointer){
+    if(id!==undefined||e.button!==0||(e.pointerType==="touch"&&(e as Pointer & {target:unknown}).target===el))return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    id=e.pointerId;
+    start(e.clientY-el.getBoundingClientRect().top,e.clientY);
+  }
+  function drag(e:Pointer){if(e.pointerId===id)move(e.clientY);}
+  function end(e:Pointer){if(e.pointerId===id)id=undefined;}
+  function scroll(e:WheelInput & {metaKey:boolean;deltaMode:number}){
+    if(e.ctrlKey||e.metaKey||!e.deltaY)return;
+    e.preventDefault();
+    wheel(e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?el.getBoundingClientRect().height:1));
+  }
+  const listeners={pointerdown:down,pointermove:drag,pointerup:end,pointercancel:end,lostpointercapture:end,wheel:scroll};
+  for(const [name,fn] of Object.entries(listeners))el.addEventListener(name,fn);
+  return ()=>{for(const [name,fn] of Object.entries(listeners))el.removeEventListener(name,fn);};
+}
+
 type WheelInput={
   ctrlKey:boolean;deltaY:number;
   preventDefault():void;stopPropagation():void;

@@ -760,6 +760,63 @@ try {
     await page.close();
     console.log("Mobile PDF share simulation passed",os);
   }
+  if(engine===chromium){
+    const page=await browser.newPage({viewport:{width:900,height:760}});
+    await page.goto(url);
+    await checkPage(page,1);
+    const rail=page.getByLabel("Vertical document scroll",{exact:true});
+    const thumb=page.getByTestId("pdf-scroll-thumb");
+    for(const full of [false,true]){
+      if(full)await button(page,"Enter full screen").click();
+      await rail.waitFor();
+      await page.waitForTimeout(450);
+      const box=await rail.boundingBox();
+      const x=box.x+box.width-6;
+      await page.mouse.click(x,box.y+box.height/2);
+      await page.waitForTimeout(400);
+      const mid=await thumb.boundingBox();
+      assert.ok(Math.abs(mid.y+mid.height/2-box.y-box.height/2)<3);
+      await page.mouse.wheel(0,650);
+      await page.waitForTimeout(400);
+      assert.ok((await thumb.boundingBox()).y>mid.y);
+      for(const end of [true,false]){
+        const t=await thumb.boundingBox();
+        await page.mouse.move(x,t.y+t.height/2);
+        await page.mouse.down();
+        await page.mouse.move(x-65,box.y+(end?box.height-1:1),{steps:8});
+        await page.mouse.up();
+        await page.waitForFunction(bottom=>{
+          const t=document.querySelector('[data-testid="pdf-scroll-thumb"]').getBoundingClientRect();
+          const r=document.querySelector('[aria-label="Vertical document scroll"]').getBoundingClientRect();
+          return Math.abs(bottom?t.bottom-r.bottom:t.top-r.top)<2;
+        },end,{timeout:4000});
+        if(!full)await checkPage(page,end?12:1);
+        else await pageLabel(page,end?12:1).waitFor();
+      }
+    }
+    await page.close();
+    for(const android of [false,true]){
+      const p=await browser.newPage({viewport:{width:390,height:750},hasTouch:true});
+      await p.goto(url+(android?"?android=1":""));
+      await checkPage(p,1);
+      const bar=p.getByLabel("Vertical document scroll",{exact:true});
+      const knob=p.getByTestId("pdf-scroll-thumb");
+      const r=await bar.boundingBox(),x=r.x+r.width-6;
+      await p.touchscreen.tap(x,r.y+r.height*.7);
+      await p.waitForTimeout(300);
+      const t=await knob.boundingBox();
+      assert.ok(Math.abs(t.y-r.y)<2);
+      const session=await p.context().newCDPSession(p);
+      const touch=(type,y)=>session.send("Input.dispatchTouchEvent",{type,touchPoints:y?[{x,y}]:[]});
+      await touch("touchStart",t.y+t.height/2);
+      await touch("touchMove",r.y+r.height*.6);
+      await touch("touchEnd");
+      await p.waitForTimeout(500);
+      assert.ok((await knob.boundingBox()).y>r.y+r.height*.4,"touch drag android="+android);
+      await p.close();
+    }
+    console.log("Scrollbar passed");
+  }
   const checkCompactToggle=async(page,name,container)=>{
     const mode=await button(page,name).boundingBox();
     const more=await button(page,"More PDF tools").boundingBox();
