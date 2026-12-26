@@ -4,9 +4,11 @@
 
 [Paseo](https://github.com/getpaseo/paseo)의 PDF 전용 파일 패널입니다. 에이전트의 작업 공간에서 PDF를 직접 읽을 수 있으며, 문서 전체 검색, 연속 스크롤, 앱 내 전체 화면 읽기 모드를 지원합니다.
 
-| 데스크톱 | 모바일 너비의 브라우저 |
+![전체 검색](docs/desktop-preview.png)
+
+| 형광펜 | 목차와 미리보기 |
 | --- | --- |
-| ![데스크톱 검색](docs/desktop-preview.png) | ![모바일 너비에서의 검색](docs/mobile-preview.png) |
+| ![형광펜](docs/mobile-preview.png) | ![목차와 미리보기](docs/navigation.png) |
 
 ## 기능
 

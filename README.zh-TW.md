@@ -4,9 +4,11 @@
 
 專為 [Paseo](https://github.com/getpaseo/paseo) 設計的 PDF 檔案面板。在 AI 代理程式的工作區中直接閱讀 PDF，支援全文搜尋、連續捲動與應用程式內的全螢幕閱讀。
 
-| 桌面版 | 手機寬度的瀏覽器 |
+![全文搜尋](docs/desktop-preview.png)
+
+| 螢光筆 | 目錄與縮圖 |
 | --- | --- |
-| ![桌面版搜尋](docs/desktop-preview.png) | ![手機寬度下的搜尋](docs/mobile-preview.png) |
+| ![螢光筆](docs/mobile-preview.png) | ![目錄與縮圖](docs/navigation.png) |
 
 ## 功能
 

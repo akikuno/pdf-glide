@@ -4,9 +4,11 @@
 
 Bảng xem tệp chuyên dụng cho PDF trong [Paseo](https://github.com/getpaseo/paseo). Đọc PDF trực tiếp trong không gian làm việc của tác nhân AI, với tính năng tìm kiếm toàn văn, cuộn liên tục và chế độ đọc toàn màn hình trong ứng dụng.
 
-| Máy tính | Trình duyệt ở chiều rộng điện thoại |
+![Tìm kiếm toàn văn](docs/desktop-preview.png)
+
+| Đánh dấu | Mục lục và hình thu nhỏ |
 | --- | --- |
-| ![Tìm kiếm trên máy tính](docs/desktop-preview.png) | ![Tìm kiếm ở chiều rộng điện thoại](docs/mobile-preview.png) |
+| ![Đánh dấu](docs/mobile-preview.png) | ![Mục lục và hình thu nhỏ](docs/navigation.png) |
 
 ## Tính năng
 

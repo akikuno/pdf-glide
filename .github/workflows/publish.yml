@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir dist
-          cp -R index.client.tsx index.server.ts client server shared assets third-party-licenses LICENSE NOTICE README*.md OVERVIEW.md paseo-plugin.json package.json dist/
+          cp -R index.client.tsx index.server.ts client server shared assets third-party-licenses LICENSE NOTICE README*.md OVERVIEW*.md paseo-plugin.json package.json dist/
           mkdir dist/docs
           cp docs/*.png dist/docs/
           cp package-lock.json dist/npm-shrinkwrap.json
@@ -42,6 +42,12 @@ jobs:
               !plugin.description.startsWith('v' + pkg.version + ' — ') ||
               (process.env.GITHUB_EVENT_NAME === 'release' && process.env.RELEASE_TAG !== 'v' + pkg.version))
             throw Error('Check release tag, package, lockfile and plugin metadata');
+          for (const [locale, listing] of Object.entries({ en: plugin, ...plugin.translations })) {
+            const overview = locale === 'en' ? 'OVERVIEW.md' : 'OVERVIEW.' + locale + '.md';
+            for (const path of [overview, ...(listing.media ?? [])]) {
+              if (!fs.statSync(path).isFile() || !fs.statSync(path).size) throw new Error('Missing listing file ' + path);
+            }
+          }
           delete pkg.private;
           delete pkg.scripts;
           pkg.repository = { type: 'git', url: 'git+https://github.com/akikuno/pdf-glide.git' };

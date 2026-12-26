@@ -2,11 +2,13 @@
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文（台灣）](README.zh-TW.md) | [한국어](README.ko.md) | [Tiếng Việt](README.vi.md)
 
-[Paseo](https://github.com/getpaseo/paseo)のPDF専用ファイルパネルです。エージェントのワークスペース内でPDFを直接閲覧でき、文書全体の検索、連続スクロール、アプリ内の全画面表示に対応しています。
+PaseoでPDFを開き、全文検索で見つけた文章にマーカーを引いたり、目次やサムネイルからページを移動したりできます。
 
-| デスクトップ | スマホ幅のブラウザ |
+![全文検索](docs/desktop-preview.ja.png)
+
+| マーカーモード | 目次とサムネイル |
 | --- | --- |
-| ![デスクトップでの検索](docs/desktop-preview.png) | ![スマホ幅での検索](docs/mobile-preview.png) |
+| ![マーカーモード](docs/mobile-preview.ja.png) | ![目次とサムネイル](docs/navigation.ja.png) |
 
 ## 機能
 

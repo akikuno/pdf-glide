@@ -1,18 +1,23 @@
-PDF Glide opens PDF files directly in Paseo's file panel. Read multi-page documents in a continuous vertical view, search the entire document, and jump between highlighted matches.
+PDF Glide opens PDFs in Paseo’s file panel. Keep a paper beside your work, find a passage and mark it for later. Switch to full screen to read without the toolbar.
 
-## Reading and navigation
+## Find a passage
 
-- Fit a page to the available width or height, zoom, rotate, and scroll horizontally when zoomed.
-- Jump to a page, open the document's bookmarks, browse page thumbnails, or copy text from the current page.
-- Resume your reading position when a document is reloaded. The PDF itself is not modified.
-- Visible pages are rendered first. Adjacent pages are prefetched, and recently rendered pages are cached in memory.
+Choose the magnifier or press **Ctrl+F** (**⌘F** on Mac) on desktop and web. Search across pages, read the excerpt and step through matches. For a long report, open **⋯ → Contents** to expand or collapse nested PDF bookmarks. **Pages** opens the thumbnail list at your current page.
 
-## Setup
+## Mark a sentence
 
-Requires Paseo 0.13.0 or later and Node.js 22 or later with npm on the daemon host. Dependency installation needs internet access. No separate PDF application, Office converter, account, or API key is required. Desktop and mobile clients use the same file panel through their connected daemon. Native iOS, Android, and Windows device testing is pending; desktop and mobile-width web layouts have been tested.
+Turn on the **highlighter** with the yellow underline. Drag across text on a computer. On a touchscreen, hold a word, slide across the lines on that page and lift your finger. On narrow screens the marker is under **⋯**. Select an existing mark and choose **Remove** to erase it.
 
-## Data access and limitations
+## Read and share
 
-PDF Glide resolves PDF paths within the selected workspace and reads the file on the Paseo daemon. The PDF is rendered locally with PDFium WebAssembly. Page images, extracted text and search results travel to the connected Paseo client through Paseo's existing connection; the plugin does not send documents to an independent conversion service or an AI provider. It does not edit PDFs or write reading data into the workspace. Reading position is saved in the client tab state. The plugin may read supported fonts already installed on the daemon host for non-embedded Japanese text; no fonts or software are downloaded during reading.
+- Drag the right scrollbar to move through the document. Pinch or use Ctrl with the mouse wheel to zoom from 50% to 200%. Rotate the view or fit it to the panel.
+- Choose **Download** to save the original PDF. On iOS and Android this opens the system share sheet where supported. Desktop and web also support printing.
+- Your position and up to 200 highlight ranges stay in Paseo’s tab state. Marks require the same PDF revision and retained tab state. Downloads and prints contain the original pages without these marks.
 
-Search requires a PDF text layer; image-only scans need OCR elsewhere. Password-protected PDFs are not supported. Files are limited to 64 MiB and 3,000 pages. Text and line art are generally encoded as lossless PNG; photographic or complex pages can use JPEG and very large page rasters may be scaled to bound the transfer size. On touchscreens, hold the first character and tap the last on a page. On desktop, drag to select. Copy the selection or highlight it in yellow. Highlight locations are saved in tab state, without modifying the PDF. Pinch to zoom on touchscreens, or hold Ctrl while scrolling with a mouse wheel. Annotation editing is not supported.
+## Requirements and limits
+
+The previews use a browser at desktop and phone widths. Native iOS and Android behavior has not been verified on physical devices.
+
+Use Paseo 0.13.0 or later with Node.js 22 or later and npm on the daemon host. Installation requires internet access. PDF Glide reads workspace PDFs and may use installed Japanese fonts on that host. Page images and text travel over your Paseo connection. No external conversion service or API key is needed.
+
+Files can be up to 64 MiB and 3,000 pages. Password-protected PDFs are unsupported. Search and selection need a text layer. Image-only scans need OCR first. Search counts all matches and lets you navigate the first 3,000.

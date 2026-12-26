@@ -2,11 +2,13 @@
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文（台灣）](README.zh-TW.md) | [한국어](README.ko.md) | [Tiếng Việt](README.vi.md)
 
-A PDF-only file panel for [Paseo](https://github.com/getpaseo/paseo). Read PDFs directly in your agent's workspace with full-document search, continuous scrolling, and an in-app full-screen reading mode.
+Search every page of a workspace PDF, highlight text and jump between bookmarks or thumbnails without leaving Paseo.
 
-| Desktop | Mobile-width browser |
+![Full-document search](docs/desktop-preview.png)
+
+| Highlight mode | Bookmarks and thumbnails |
 | --- | --- |
-| ![Desktop search](docs/desktop-preview.png) | ![Mobile search](docs/mobile-preview.png) |
+| ![Highlight mode](docs/mobile-preview.png) | ![Bookmarks and thumbnails](docs/navigation.png) |
 
 ## Features
 

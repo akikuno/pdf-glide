@@ -4,9 +4,11 @@
 
 适用于 [Paseo](https://github.com/getpaseo/paseo) 的 PDF 专用文件面板。无需离开智能体的工作区，即可直接阅读 PDF，支持全文搜索、连续滚动和应用内全屏阅读。
 
-| 桌面端 | 手机宽度的浏览器 |
+![全文搜索](docs/desktop-preview.png)
+
+| 高亮模式 | 目录与缩略图 |
 | --- | --- |
-| ![桌面端搜索](docs/desktop-preview.png) | ![手机宽度下的搜索](docs/mobile-preview.png) |
+| ![高亮模式](docs/mobile-preview.png) | ![目录与缩略图](docs/navigation.png) |
 
 ## 功能
 

@@ -1,6 +1,6 @@
 {
   "name": "pdf-glide",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -28,5 +28,5 @@
     "typescript": "5.9.3",
     "zod": "4.6.7"
   },
-  "description": "PDF Glide for Paseo: continuous PDF reading and full-document search"
+  "description": "Search every page of a workspace PDF, highlight text and jump between bookmarks or thumbnails without leaving Paseo."
 }

@@ -1,7 +1,7 @@
 {
   "id": "paseo-pdf-reader",
   "name": "PDF Glide",
-  "description": "v0.20.0 — Read PDFs with full-document search, continuous scrolling, zoom, bookmarks, thumbnails, and an in-app full-screen reading mode.",
+  "description": "v0.20.1 — Search every page of a workspace PDF, highlight text and jump between bookmarks or thumbnails without leaving Paseo.",
   "requirements": {
     "paseo": ">=0.13.0"
   },
@@ -15,7 +15,18 @@
   ],
   "media": [
     "docs/desktop-preview.png",
-    "docs/mobile-preview.png"
+    "docs/mobile-preview.png",
+    "docs/navigation.png"
   ],
-  "icon": "assets/icon.png"
+  "icon": "assets/icon.png",
+  "translations": {
+    "ja": {
+      "description": "PaseoでPDFを開き、全文検索で見つけた文章にマーカーを引いたり、目次やサムネイルからページを移動したりできます。",
+      "media": [
+        "docs/desktop-preview.ja.png",
+        "docs/mobile-preview.ja.png",
+        "docs/navigation.ja.png"
+      ]
+    }
+  }
 }
