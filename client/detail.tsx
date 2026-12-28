@@ -1,5 +1,5 @@
 ﻿import { useRecovery, pdfChanged } from "./recovery";
-import {useRpc} from "@getpaseo/plugin/client";
+import {useRpc} from "./rpc";
 import {useQueryClient} from "@tanstack/react-query";
 import {Component,memo,useContext,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {Image,PixelRatio,View} from "react-native";

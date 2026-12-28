@@ -14,6 +14,10 @@ Turn on the **highlighter** with the yellow underline. Drag across text on a com
 - Choose **Download** to save the original PDF. On iOS and Android this opens the system share sheet where supported. Desktop and web also support printing.
 - Your position and up to 200 highlight ranges stay in Paseo’s tab state. Marks require the same PDF revision and retained tab state. Downloads and prints contain the original pages without these marks.
 
+## Read beside GroupDock cards
+
+With GroupDock 0.7.0 or later on the same host, a PDF link in a conversation card opens here, beside the cards, in the web and desktop apps. Position and marks made there last until the app is reloaded; open the PDF in its workspace to keep them in a tab.
+
 ## Requirements and limits
 
 The previews use a browser at desktop and phone widths. Native iOS and Android behavior has not been verified on physical devices.

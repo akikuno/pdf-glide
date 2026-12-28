@@ -7,7 +7,8 @@ import { sharePdf } from "./mobile-download";
 import { bindScrollbar, bindFind, bindPrint, bindWheelZoom } from "./web";
 import { SelectionLayer } from "./selection";
 import { PageViewport } from "./viewport";
-import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
+import type { PluginFilePanelProps } from "@getpaseo/plugin/client";
+import { useRpc } from "./rpc";
 import { FlatList, ScrollView, Icon, copyText } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData,useQuery,useQueryClient } from "@tanstack/react-query";
 import { memo,useState,useLayoutEffect,useEffect,useMemo,useRef,useCallback } from "react";
@@ -47,7 +48,9 @@ function Message({text,c,retry,reload}:{text:string;c:Colors;retry?:()=>void;rel
     {retry&&<Button c={c} label="Retry" onPress={retry}/>}
   </View>;
 }
-export function PdfReader({file,workspaceId,theme,tab}:PluginFilePanelProps){
+export type ReaderFile=Pick<PluginFilePanelProps["file"],"path"|"name"|"readBytes"|"url"|"watch">;
+type ReaderProps=Pick<PluginFilePanelProps,"workspaceId"|"theme">&{file:ReaderFile;tab?:PluginFilePanelProps["tab"]};
+export function PdfReader({file,workspaceId,theme,tab}:ReaderProps){
   const [{refresh,preview},setRefresh]=useState(()=>({refresh:++openSequence,preview:false}));
   const id=workspaceId+"\0"+file.path;
   const last=useRef<ReadingPosition>(useMemo(()=>positions.get(id)??readPosition(tab?.state),[id]));
@@ -287,7 +290,7 @@ const Thumbnail=memo(function Thumbnail({source,index,page,c,go}:{source:Source;
     </View><Text style={{color:c.foreground}}>Page {index+1}</Text>
   </Pressable>;
 });
-function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:PluginFilePanelProps["file"];c:Colors;source:Source;pages:Dimensions[];initial:ReadingPosition;remember:(p:ReadingPosition)=>void;reload:()=>void}){
+function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:ReaderFile;c:Colors;source:Source;pages:Dimensions[];initial:ReadingPosition;remember:(p:ReadingPosition)=>void;reload:()=>void}){
   const saved=useRef({...initial,page:Math.min(pages.length-1,initial.page),selected:Math.min(pages.length-1,initial.selected)}).current;
   const [marks,setMarks]=useState<Mark[]>(()=>saved.annotations?.revision===source.revision?saved.annotations.marks:[]);
   const fraction=useRef(saved.fraction);

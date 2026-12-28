@@ -43,7 +43,7 @@ export function bindSelection(node:unknown, nearest:(x:number,y:number,start:boo
     select(anchor,end,true);
   }
   function key(e:Key){
-    if(e.key==="Escape"){clear();return;}
+    if(e.key==="Escape"){if(anchor>=0)e.preventDefault();clear();return;}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="c"&&anchor>=0){
       e.preventDefault();e.stopPropagation();copy();
     }

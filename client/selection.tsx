@@ -1,7 +1,7 @@
 ﻿import { useRecovery } from "./recovery";
 import {useContext,useEffect,useMemo,useRef} from "react";
 import {View,Platform,type GestureResponderEvent} from "react-native";
-import {useRpc} from "@getpaseo/plugin/client";
+import {useRpc} from "./rpc";
 import {useSelection,TouchMenu,type Mark} from "./highlights";
 import {useQuery} from "@tanstack/react-query";
 import {selectionRpc} from "../shared/rpc";
