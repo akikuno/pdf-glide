@@ -12,7 +12,7 @@ import { useRpc } from "./rpc";
 import { FlatList, ScrollView, Icon, copyText } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData,useQuery,useQueryClient } from "@tanstack/react-query";
 import { memo,useState,useLayoutEffect,useEffect,useMemo,useRef,useCallback } from "react";
-import { View,Text,TextInput,Pressable,Image,ActivityIndicator,PixelRatio,Modal,SafeAreaView,Platform,StatusBar, type FlatList as NativeList, type ScrollView as NativeScroll, type NativeSyntheticEvent,type NativeScrollEvent } from "react-native";
+import { View,Text,TextInput,Pressable,Image,ActivityIndicator,PixelRatio,Modal,SafeAreaView,Platform,StatusBar,useWindowDimensions, type FlatList as NativeList, type ScrollView as NativeScroll, type NativeSyntheticEvent,type NativeScrollEvent } from "react-native";
 import { openRpc,pageRpc,searchRpc,outlineRpc,textRpc,type Hit } from "../shared/rpc";
 
 type Colors = PluginFilePanelProps["theme"]["colors"];
@@ -35,7 +35,7 @@ function rotateBox(b:{x:number;y:number;width:number;height:number},r:number){
   return b;
 }
 const formatError=(e:unknown)=>pdfChanged(e)?"This PDF has changed. Reload the latest version.":e instanceof Error?e.message:String(e);
-function Button({icon,label,accessibilityLabel,onPress,disabled=false,c,primary=false}:{icon?:"Printer"|"Download"|"Search";label:string;accessibilityLabel?:string;onPress:()=>void;disabled?:boolean;c:Colors;primary?:boolean}){
+function Button({icon,label,accessibilityLabel,onPress,disabled=false,c,primary=false}:{icon?:"Printer"|"Download"|"Search"|"Maximize";label:string;accessibilityLabel?:string;onPress:()=>void;disabled?:boolean;c:Colors;primary?:boolean}){
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel??label} accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
     style={({pressed})=>({minHeight:40,minWidth:40,paddingHorizontal:10,justifyContent:"center",alignItems:"center",borderWidth:1,borderColor:primary?c.accent:c.border,borderRadius:7,backgroundColor:primary?c.accent:c.surface1,opacity:disabled?0.4:pressed?0.7:1})}>
     {icon?(disabled?<ActivityIndicator size="small" color={c.foreground}/>:<Icon name={icon} size={19} color={primary?c.accentForeground:c.foreground}/>):<Text style={{fontSize:13,fontWeight:"600",color:primary?c.accentForeground:c.foreground}}>{label}</Text>}
@@ -594,6 +594,11 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:ReaderF
   const edge=view.y+view.height-LABEL_HEIGHT;
   const end=prefetch?indexAt(edge):0;
   const last=layout.rows[end].offset<edge?end:end-1;
+  // Android phones can place the whole reader under the landscape navigation
+  // strip. The plugin SDK has no safe-area insets. Measure the reader inside
+  // the 48dp clearance so fit-to-width and the scrollbar use the visible area.
+  const screen=useWindowDimensions();
+  const landscapePhone=Platform.OS==="android"&&screen.width>screen.height&&screen.height<600;
   const compact=viewport<700;
   const printer=useRef<ReturnType<typeof bindPrint>>(undefined);
   const [downloadState,setDownloadState]=useState<"idle"|"loading"|"error">("idle");
@@ -669,8 +674,9 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:ReaderF
     <Button c={c} label="Find" icon="Search" accessibilityLabel="Search entire PDF" primary={showSearch} onPress={()=>{if(showSearch){cancel();setShowSearch(false);}else openFind();}}/>
     <Button c={c} label="⋯" accessibilityLabel="More PDF tools" primary={more||!!panel||(markerInMenu&&marker)} onPress={()=>{setMore(v=>!v);if(more)setPanel(null);}}/>
   </>;
-  const fullscreenButton=<Button c={c} disabled={downloadState==="loading"} label={fullscreen?"Exit":"⛶"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>;
-  const body=<View ref={printSurface} focusable style={{flex:1,minHeight:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
+  const fullscreenButton=<Button c={c} disabled={downloadState==="loading"} icon={fullscreen?undefined:"Maximize"} label={fullscreen?"Exit":"Full screen"} accessibilityLabel={fullscreen?"Exit full screen":"Enter full screen"} primary={fullscreen} onPress={()=>changeSurface(!fullscreen)}/>;
+  const enterButton=<View style={{width:compact?52:40}}>{fullscreenButton}</View>;
+  const body=<View ref={printSurface} focusable style={{flex:1,minHeight:0,marginRight:landscapePhone?48:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
     {(!fullscreen||modalFind)&&<View testID="pdf-toolbar" accessibilityLabel={`PDF toolbar, page ${current+1} of ${pages.length}`} style={{paddingVertical:4,paddingHorizontal:6,gap:4,backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
       {!fullscreen&&<View style={{flexDirection:"row",alignItems:"center",gap:compact?3:6}}>
         {!compact&&pageControls}
@@ -680,10 +686,11 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:ReaderF
             <Text numberOfLines={1} adjustsFontSizeToFit style={{color:c.foreground,fontSize:13,fontWeight:"600"}}>{current+1}/{pages.length}</Text>
           </Pressable>}
         {zoomControls}
+        {landscapePhone&&enterButton}
         <View style={{flex:1}}/>
         {documentControls}
         {!compact&&reloadButton}
-        <View style={{width:compact?52:40}}>{fullscreenButton}</View>
+        {!landscapePhone&&enterButton}
       </View>}
       {more&&<View style={{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:6}}>
         {compact&&pageControls}

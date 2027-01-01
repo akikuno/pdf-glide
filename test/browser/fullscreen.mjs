@@ -315,6 +315,57 @@ try {
     const indicator=page.getByLabel("PDF toolbar, page "+n+" of 12",{exact:true});
     await indicator.waitFor({state:"visible",timeout:15000});
   };
+  // A landscape phone can lay out the file panel under Android's navigation strip.
+  // The default harness caps the panel at 650px, missing the wide toolbar entirely.
+  {
+    const page=await browser.newPage({viewport:{width:812,height:412},hasTouch:true,isMobile:true,deviceScaleFactor:2});
+    page.setDefaultTimeout(6000);
+    await page.goto(url+"?android=1");
+    await page.addStyleTag({content:"#host-panel{width:100% !important;box-sizing:border-box}"});
+    await page.evaluate(()=>{
+      const nav=document.createElement("div");
+      nav.id="android-navigation";
+      Object.assign(nav.style,{position:"fixed",inset:"0 0 0 auto",width:"48px",background:"black",zIndex:"2147483647"});
+      document.body.appendChild(nav);
+    });
+    await checkPage(page,1);
+    for(const width of [812,700,540]){
+      await page.setViewportSize({width,height:412});
+      await page.waitForFunction(w=>document.querySelector('[data-testid="pdf-toolbar"]')?.clientWidth===w-2-48,width);
+      await checkToolbar(page);
+      const enter=button(page,"Enter full screen");
+      const box=await enter.boundingBox();
+      assert.ok(box&&box.x+box.width<=width-48,"Enter full screen under navigation strip at "+width);
+      const zoom=await button(page,"Zoom in").boundingBox();
+      const gap=box.x-zoom.x-zoom.width;
+      assert.ok(gap>=0&&gap<=7&&Math.abs(box.y-zoom.y)<2,"Full screen should follow + in landscape");
+      const thumb=page.getByTestId("pdf-scroll-thumb");
+      await page.waitForFunction(w=>document.querySelector('[data-testid="pdf-scroll-thumb"]')?.getBoundingClientRect().right<=w-48,width);
+      await button(page,"More PDF tools").tap();
+      await button(page,"Contents").tap();
+      const close=button(page,"Close PDF tool");
+      await close.tap();
+      await button(page,"More PDF tools").tap();
+      await checkToolbar(page);
+      await enter.tap();
+      await pageLabel(page,1).waitFor();
+      const exit=button(page,"Exit full screen");
+      await exit.waitFor();
+      const back=await exit.boundingBox();
+      assert.ok(back&&back.x+back.width<=width-48,"Exit under navigation strip at "+width);
+      await thumb.waitFor();
+      const rail=await thumb.boundingBox();
+      assert.ok(rail&&rail.x+rail.width<=width-48,"Full-screen scrollbar under navigation strip");
+      await exit.tap();
+      await checkPage(page,1);
+    }
+    await page.evaluate(()=>document.getElementById("android-navigation").remove());
+    await page.setViewportSize({width:1024,height:768});
+    await page.waitForFunction(()=>document.querySelector('[data-testid="pdf-toolbar"]')?.clientWidth===1022);
+    await checkToolbar(page);
+    await page.close();
+    console.log("Android landscape navigation strip passed");
+  }
   if(engine===chromium){
     const page=await browser.newPage({viewport:{width:460,height:750}});
     page.setDefaultTimeout(6000);

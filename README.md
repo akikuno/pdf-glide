@@ -80,7 +80,7 @@ On iPhone and Android, no separate plugin installation is needed. Connect the mo
 | Ctrl + mouse wheel | Scroll up over the PDF to zoom in, down to zoom out (10 percentage points per step, 50–200%). Works in normal and full-screen views. |
 | − / + | Zoom; use the shared horizontal scrollbar at the bottom when zoomed. |
 | ↻ | Reload, preserving the reading position |
-| ⛶ / Exit | Full screen hides the toolbar. Double-tap to return to 100% or zoom to 150% from 100%. Tap Exit at the top right to return. |
+| ⛶ / Exit | On an Android phone in landscape, tap the full-screen icon next to **+**. Full screen hides the toolbar. Double-tap to return to 100% or zoom to 150% from 100%. Tap Exit at the top right to return. |
 | ⋯ | Contents (outline), Pages (thumbnails), Text (select/copy), Fit page, Rotate ↻ |
 
 Full screen is within Paseo; it does not hide the OS taskbar or browser chrome.
