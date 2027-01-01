@@ -186,7 +186,7 @@ export function bindFind(node:unknown,open:()=>void){
 
 // Keep the shortcut local to the focused reader, including its modal.
 export function bindPrint(node:unknown,read:()=>Promise<Uint8Array>,
-  status:(state:"idle"|"loading"|"error"|"fallback")=>void){
+  status:(state:"idle"|"loading"|"error"|"fallback")=>void,previewTitle:()=>string){
   const el=node as PrintSurface;
   if(Platform.OS!=="web"||!el?.ownerDocument)return;
   const doc=el.ownerDocument,host=doc.defaultView;
@@ -259,7 +259,7 @@ export function bindPrint(node:unknown,read:()=>Promise<Uint8Array>,
       url=pdfUrl(bytes);
       if(host.navigator.pdfViewerEnabled===false){fallback();return;}
       const target=frame=doc.createElement("iframe");
-      target.title="PDF print preview";
+      target.title=previewTitle();
       target.tabIndex=-1;
       target.style.cssText="position:fixed;left:-10000px;top:0;width:800px;height:1000px;border:0;pointer-events:none";
       target.onerror=failure;

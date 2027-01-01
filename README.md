@@ -10,6 +10,8 @@ Search every page of a workspace PDF, highlight text and jump between bookmarks 
 | --- | --- |
 | ![Highlight mode](docs/mobile-preview.png) | ![Bookmarks and thumbnails](docs/navigation.png) |
 
+The reader follows Paseo’s language setting and supports English, Japanese, Simplified Chinese, Korean, Spanish, French, Brazilian Portuguese, Russian and Arabic. Other languages fall back to English. PDF text and bookmark titles stay in their original language.
+
 ## Features
 
 - Search all pages without case sensitivity, including phrases spanning whitespace or line breaks. View match counts, highlights, page numbers and excerpts; jump between matches.

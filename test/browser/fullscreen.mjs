@@ -33,7 +33,8 @@ try {
   await writeFile(join(dir,"fixture.pdf"),pdf);
   await build({entryPoints:["test/browser/harness.tsx"],nodePaths:[resolve("node_modules")],outfile:join(dir,"bundle.js"),bundle:true,platform:"browser",jsx:"automatic",define:{"process.env.NODE_ENV":'"production"'},alias:{"react-native":resolve("test/browser/native-shim.ts")},plugins:[{name:"fixture-sdk",setup(b){
     b.onResolve({filter:/\.reader-baseline$/},()=>({path:baselinePath}));
-    b.onResolve({filter:/^@getpaseo\/plugin(?:\/client(?:\/ui)?)?$/},()=>({path:resolve("test/browser/mock-sdk.ts")}));
+    const mock=resolve("test/browser/mock-sdk.ts");
+    b.onResolve({filter:/^@getpaseo\/plugin(?:\/client(?:\/ui)?)?$/},args=>args.importer===mock?undefined:{path:mock});
   }}]});
   const bundle=await readFile(join(dir,"bundle.js"));
   const stats={open:0,search:0,page:0};
@@ -315,6 +316,81 @@ try {
     const indicator=page.getByLabel("PDF toolbar, page "+n+" of 12",{exact:true});
     await indicator.waitFor({state:"visible",timeout:15000});
   };
+  // Change Paseo's locale in place, without remounting the file panel.
+  {
+    const page=await browser.newPage({viewport:{width:820,height:880},hasTouch:true,isMobile:true});
+    page.setDefaultTimeout(7000);
+    await page.goto(url+"?android=1");
+    await checkPage(page,1);
+    const languages=["en","zh-CN","ko","fr","es","pt-BR","ru","ar","ja"];
+    const labels={};
+    for(const language of languages){
+      labels[language]=JSON.parse(await readFile(`client/locales/${language}.json`,"utf8"));
+    }
+    const setLocale=locale=>page.evaluate(value=>window.setPaseoLocale(value),locale);
+    const opens=stats.open;
+    for(const width of [300,316,360,390,420,450,480,700,740]){
+      await page.locator("#host-panel").evaluate((el,w)=>{el.style.width=w+"px";},width);
+      await page.waitForFunction(w=>document.querySelector('[data-testid="pdf-toolbar"]')?.clientWidth===w,width);
+      for(const locale of languages){
+        await setLocale(locale);
+        for(const key of ["enter","zoomIn","find","more"]){
+          await button(page,labels[locale][key]).waitFor();
+        }
+        await checkToolbar(page);
+      }
+    }
+    const ja=labels.ja;
+    await button(page,ja.more).tap();
+    await button(page,ja.contents).tap();
+    await button(page,ja.closeTool).tap();
+    await button(page,ja.more).tap();
+    await button(page,ja.find).tap();
+    const query=page.getByLabel(ja.searchInput,{exact:true});
+    await query.fill("Target");
+    await button(page,ja.search).tap();
+    const pdfPage=(messages,n)=>page.getByLabel(messages.pdfPage.replace("{{page}}",String(n)),{exact:true}).first();
+    await pdfPage(ja,3).waitFor();
+    await button(page,ja.next).tap();
+    await pdfPage(ja,8).waitFor();
+    await button(page,ja.enter).tap();
+    await button(page,ja.exitFull).tap();
+    await pdfPage(ja,8).waitFor();
+    await setLocale("it");
+    await button(page,labels.en.enter).waitFor();
+    await checkPage(page,8);
+    assert.equal(await page.getByLabel(labels.en.searchInput,{exact:true}).inputValue(),"Target");
+    assert.equal(stats.open,opens,"locale change reopened the PDF");
+    // A host using RTL must still pan the PDF in the direction of the thumb.
+    await page.evaluate(()=>{document.documentElement.dir="rtl";window.setPaseoLocale("ar")});
+    await button(page,labels.ar.clear).tap();
+    await button(page,labels.ar.zoomIn).tap();
+    await button(page,labels.ar.zoomIn).tap();
+    const slider=page.getByLabel(labels.ar.horizontal,{exact:true});
+    await slider.waitFor();
+    const track=await slider.boundingBox();
+    const pan=async(edge,x)=>{
+      await slider.tap({position:{x,y:track.height/2}});
+      await page.waitForFunction(({name,edge})=>{
+        const bar=document.querySelector('[aria-label="'+name+'"]');
+        const thumb=bar?.firstElementChild?.firstElementChild;
+        return thumb&&Math.abs(thumb.getBoundingClientRect()[edge]-bar.getBoundingClientRect()[edge])<1;
+      },{name:labels.ar.horizontal,edge});
+      return pdfPage(labels.ar,8).boundingBox();
+    };
+    const left=await pan("left",6);
+    const right=await pan("right",track.width-6);
+    assert.ok(right.x<left.x-20,"RTL host moved the PDF in the wrong direction");
+    await page.close();
+    console.log("All nine toolbar locales, Japanese search/full screen and English fallback passed");
+    const failed=await browser.newPage();
+    await failed.route("**/rpc",route=>route.fulfill({status:500,body:"PDFium could not load the document (error 4)"}));
+    await failed.goto(url);
+    await failed.getByText(labels.en.damaged,{exact:true}).waitFor();
+    await failed.evaluate(()=>window.setPaseoLocale("ja"));
+    await failed.getByText(ja.damaged,{exact:true}).waitFor();
+    await failed.close();
+  }
   // A landscape phone can lay out the file panel under Android's navigation strip.
   // The default harness caps the panel at 650px, missing the wide toolbar entirely.
   {
@@ -333,6 +409,8 @@ try {
       await page.setViewportSize({width,height:412});
       await page.waitForFunction(w=>document.querySelector('[data-testid="pdf-toolbar"]')?.clientWidth===w-2-48,width);
       await checkToolbar(page);
+      // Wait for the reader's onLayout to switch between compact and wide.
+      await button(page,width===812?"Reload PDF":"Show page controls").waitFor();
       const enter=button(page,"Enter full screen");
       const box=await enter.boundingBox();
       assert.ok(box&&box.x+box.width<=width-48,"Enter full screen under navigation strip at "+width);
@@ -430,6 +508,20 @@ try {
     await button(page,"Enter full screen").click();
     await button(page,"Exit full screen").focus();
     await page.keyboard.press("Meta+f");
+    await field.waitFor();
+    for(const locale of ["fr","ru","ko","ar"]){
+      const messages=JSON.parse(await readFile("client/locales/"+locale+".json","utf8"));
+      await page.evaluate(language=>{
+        document.documentElement.dir=language==="ar"?"rtl":"ltr";
+        window.setPaseoLocale(language);
+      },locale);
+      const close=button(page,messages.clear),exit=button(page,messages.exitFull);
+      await close.click({trial:true});
+      await exit.click({trial:true});
+      const a=await close.boundingBox(),b=await exit.boundingBox();
+      assert.ok(a.x+a.width<=b.x||b.x+b.width<=a.x,"Exit overlaps Clear in "+locale);
+    }
+    await page.evaluate(()=>{document.documentElement.dir="ltr";window.setPaseoLocale("en")});
     await field.fill("Document page 12");
     await field.press("Enter");
     await page.getByText("1 / 1",{exact:true}).waitFor();

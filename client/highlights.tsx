@@ -1,7 +1,8 @@
 ﻿import {createContext,useCallback,useContext,useMemo,useRef,useState,type ReactNode} from "react";
 import {Pressable,Text,View,Share,Platform} from "react-native";
 import {webShare} from "./web";
-import {copyText} from "@getpaseo/plugin/client/ui";
+import {useT} from "./i18n";
+import {copyText,Icon} from "@getpaseo/plugin/client/ui";
 
 export type Mark={page:number;lo:number;hi:number};
 export type Annotations={revision:string;marks:Mark[]};
@@ -15,10 +16,11 @@ export function readAnnotations(value:unknown):Annotations|undefined{
     .map(({page,lo,hi})=>({page,lo,hi}))};
 }
 
-type State={marker:boolean;paint:(s:Selection)=>void;pinching:boolean;toggle:()=>void;match:boolean;label?:string;setSelecting:(active:boolean)=>void;marks:Mark[];selected:Selection|null;select:(s:Selection|null)=>void;copy:()=>void};
+type Feedback="limit"|"copied"|"retryCopy";
+type State={marker:boolean;paint:(s:Selection)=>void;pinching:boolean;toggle:()=>void;match:boolean;feedback?:Feedback;setSelecting:(active:boolean)=>void;marks:Mark[];selected:Selection|null;select:(s:Selection|null)=>void;copy:()=>void};
 const Context=createContext<State|null>(null);
 export function useSelection(){return useContext(Context)!;}
-function Action({label,title,onPress}:{label:string;title:string;onPress:()=>void}){
+function Action({label,title,icon,onPress}:{label:string;title:string;icon?:string;onPress:()=>void}){
   // Mobile browsers can suppress click just after a handle drag. Consume
   // a single stationary touch directly, leaving keyboard and mouse to onPress.
   const tap=useRef<{x:number;y:number}|null>(null);
@@ -41,13 +43,14 @@ function Action({label,title,onPress}:{label:string;title:string;onPress:()=>voi
       onPress();
     }}
     accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-    style={{minHeight:44,minWidth:44,paddingHorizontal:9,alignItems:"center",justifyContent:"center"}}>
-    <Text style={{fontSize:14,fontWeight:"600",color:"white"}}>{title}</Text>
+    style={{minHeight:44,minWidth:44,flexShrink:1,paddingHorizontal:6,alignItems:"center",justifyContent:"center"}}>
+    {icon?<Icon name={icon} size={18} color="white"/>:<Text numberOfLines={1} adjustsFontSizeToFit style={{fontSize:14,fontWeight:"600",color:"white"}}>{title}</Text>}
   </Pressable>;
 }
 export function HighlightProvider({children,marks,save,setSelecting,pinching,marker}:{marker:boolean;pinching:boolean;setSelecting:State["setSelecting"];children:ReactNode;marks:Mark[];save:(m:Mark[])=>void}){
+  const t=useT();
   const [selected,setSelected]=useState<Selection|null>(null);
-  const [feedback,setFeedback]=useState<{selection:Selection;label:string}|null>(null);
+  const [feedback,setFeedback]=useState<{selection:Selection;status:Feedback}|null>(null);
   const select=useCallback((s:Selection|null)=>{setSelected(s);setFeedback(null);},[]);
   const match=selected?marks.find(m=>m.page===selected.page&&m.lo===selected.lo&&m.hi===selected.hi):undefined;
   const paint=useCallback((selection:Selection)=>{
@@ -60,7 +63,7 @@ export function HighlightProvider({children,marks,save,setSelecting,pinching,mar
         merged.hi=Math.max(merged.hi,m.hi);
         return false;
       });
-      if(keep.length>=limit){select(selection);setFeedback({selection,label:"Limit reached"});return;}
+      if(keep.length>=limit){select(selection);setFeedback({selection,status:"limit"});return;}
       save([...keep,merged]);
       select(null);
   },[marks,save,select]);
@@ -71,45 +74,47 @@ export function HighlightProvider({children,marks,save,setSelecting,pinching,mar
     select(null);
   },[selected,match,save,marks,select,paint]);
   const copy=useCallback(()=>{
-    if(selected?.text)void copyText(selected.text).then(()=>setFeedback({selection:selected,label:"Copied"}),
-      ()=>setFeedback({selection:selected,label:"Retry copy"}));
+    if(selected?.text)void copyText(selected.text).then(()=>setFeedback({selection:selected,status:"copied"}),
+      ()=>setFeedback({selection:selected,status:"retryCopy"}));
   },[selected]);
-  const label=feedback?.selection===selected?feedback?.label:undefined;
-  const value=useMemo(()=>({marker,paint,marks,selected,select,copy,setSelecting,pinching,toggle,match:!!match,label}),
-    [marker,paint,marks,selected,select,copy,setSelecting,pinching,toggle,match,label]);
+  const status=feedback?.selection===selected?feedback?.status:undefined;
+  const value=useMemo(()=>({marker,paint,marks,selected,select,copy,setSelecting,pinching,toggle,match:!!match,feedback:status}),
+    [marker,paint,marks,selected,select,copy,setSelecting,pinching,toggle,match,status]);
   return <Context.Provider value={value}>
     {children}
     {selected&&!selected.touch&&!selected.dragging&&<View style={{flexDirection:"row",alignItems:"center",justifyContent:"center",flexWrap:"wrap",backgroundColor:"#143963"}}>
-      {label==="Limit reached"&&<Text style={{color:"white"}}>200 highlight limit</Text>}
-      <Action label="Copy selected text" title={label==="Limit reached"?"Copy":label??"Copy"} onPress={copy}/>
-      <Action label={match?"Remove highlight":"Highlight selection"} title={match?"Remove":"Highlight"} onPress={toggle}/>
-      <Action label="Clear selection" title="Close" onPress={()=>select(null)}/>
+      {status==="limit"&&<Text style={{color:"white"}}>{t("mark.limit",{limit})}</Text>}
+      <Action label={t("mark.copyTitle")} title={t(status==="copied"?"mark.copied":status==="retryCopy"?"mark.retryCopy":"mark.copy")} onPress={copy}/>
+      <Action label={t(match?"mark.removeTitle":"mark.highlightTitle")} title={t(match?"mark.remove":"mark.highlight")} onPress={toggle}/>
+      <Action label={t("mark.clear")} title={t("mark.close")} onPress={()=>select(null)}/>
     </View>}
   </Context.Provider>;
 }
 
 export function TouchMenu({all,available}:{all:()=>void;available:number}){
-  const {selected,select,copy,toggle,match,label}=useSelection();
+  const t=useT();
+  const {selected,select,copy,toggle,match,feedback}=useSelection();
   const [more,setMore]=useState(false);
   const [failed,setFailed]=useState(false);
   if(!selected)return null;
   const share=Platform.OS==="web"?webShare():Share?.share?
     (text:string)=>Share.share({message:text}):undefined;
-  const narrow=available<230;
+  // Keep touch targets at least 44dp even when translations are long.
+  const narrow=available<280;
   return <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-evenly",
     height:44,borderRadius:22,backgroundColor:"#303234",elevation:5}}>
     {more?<>
-      <Action label="Select all on page" title="Select all" onPress={()=>{setMore(false);all();}}/>
-      {share&&available>=204&&<Action label="Share selection" title={failed?"Retry":"Share"} onPress={()=>{
+      <Action label={t("mark.allTitle")} title={t("mark.all")} onPress={()=>{setMore(false);all();}}/>
+      {share&&available>=204&&<Action label={t("mark.shareTitle")} title={t(failed?"mark.retry":"mark.share")} icon={narrow?(failed?"RefreshCw":"Share"):undefined} onPress={()=>{
         void share(selected.text).catch(error=>{if(error?.name!=="AbortError")setFailed(true);});
       }}/>}
-      {available<204&&<Action label="Clear selection" title="×" onPress={()=>select(null)}/>}
-      <Action label="Back" title="‹" onPress={()=>setMore(false)}/>
+      {available<204&&<Action label={t("mark.clear")} title="×" onPress={()=>select(null)}/>}
+      <Action label={t("mark.back")} title="‹" onPress={()=>setMore(false)}/>
     </>:<>
-      <Action label="Copy selected text" title={label==="Limit reached"?"Limit":label??"Copy"} onPress={copy}/>
-      <Action label={match?"Remove highlight":"Highlight selection"} title={match?"Remove":narrow?"Mark":"Highlight"} onPress={toggle}/>
-      <Action label="More selection actions" title="⋯" onPress={()=>setMore(true)}/>
-      {available>=204&&<Action label="Clear selection" title="×" onPress={()=>select(null)}/>}
+      <Action label={t("mark.copyTitle")} title={t(feedback==="limit"?"mark.limitShort":feedback==="copied"?"mark.copied":feedback==="retryCopy"?"mark.retryCopy":"mark.copy")} onPress={copy}/>
+      <Action label={t(match?"mark.removeTitle":"mark.highlightTitle")} title={t(match?"mark.remove":"mark.highlight")} icon={narrow?(match?"Eraser":"Highlighter"):undefined} onPress={toggle}/>
+      <Action label={t("mark.more")} title="⋯" onPress={()=>setMore(true)}/>
+      {available>=204&&<Action label={t("mark.clear")} title="×" onPress={()=>select(null)}/>}
     </>}
   </View>;
 }

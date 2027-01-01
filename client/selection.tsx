@@ -1,4 +1,5 @@
-﻿import { useRecovery } from "./recovery";
+﻿import {useT} from "./i18n";
+import { useRecovery } from "./recovery";
 import {useContext,useEffect,useMemo,useRef} from "react";
 import {View,Platform,type GestureResponderEvent} from "react-native";
 import {useRpc} from "./rpc";
@@ -20,6 +21,7 @@ export function SelectionLayer({enabled,...props}:Props&{enabled:boolean}){
   return q.data?.glyphs.length?<Overlay {...props} glyphs={q.data.glyphs}/>:null;
 }
 function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[]}){
+  const t=useT();
   const node=useRef<View>(null);
   const {marker,paint,marks,selected,select,copy,setSelecting,pinching}=useSelection();
   const range=selected?.page===page?selected:null;
@@ -202,7 +204,7 @@ function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[
       choose(t.fixed,i,true,true);
     }
     return <View key={first?"start":"end"} testID={first?"selection-start":"selection-end"}
-      accessibilityLabel={first?"Selection start":"Selection end"}
+      accessibilityLabel={t(first?"mark.start":"mark.end")}
       onStartShouldSetResponder={e=>e.nativeEvent.touches.length===1}
       onResponderTerminationRequest={e=>e.nativeEvent.touches.length!==1}
       onResponderTerminate={()=>finishHandle(true)}
@@ -216,7 +218,7 @@ function Overlay({index:page,width,height,rotation,glyphs}:Props&{glyphs:number[
   const rows=useMemo(()=>range?strips(range):[],[range,chars]);
   const surfaceStyle={width,height,...(Platform.OS==="web"?{touchAction:"pan-x pan-y",cursor:marker?"crosshair":"text",userSelect:"none",WebkitTouchCallout:"none"}:{})};
   return <View style={{position:"absolute",top:0,left:0,width,height}}>
-    <View ref={node} collapsable={false} tabIndex={-1} accessibilityLabel="Select PDF text"
+    <View ref={node} collapsable={false} tabIndex={-1} accessibilityLabel={t("mark.select")}
       onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={cancel}
       style={surfaceStyle as import("react-native").ViewStyle}/>
     {yellow.map((s,i)=><View key={"m"+i} testID="pdf-highlight" pointerEvents="none" style={{position:"absolute",left:s.l,top:s.t,width:s.r-s.l,height:s.b-s.t,backgroundColor:"rgba(255,207,24,0.46)"}}/>)}
@@ -240,7 +242,7 @@ function SelectionMenu({rows,width,height,pinching,all}:{rows:Strip[];width:numb
     below=Math.max(below,row.b+32);
   }
   if(!anchor)return null;
-  const w=Math.min(254,r-l);
+  const w=Math.min(304,r-l);
   const left=Math.max(l,Math.min(r-w,(anchor.l+anchor.r-w)/2));
   const top=above>=t?above:below+44<=b?below:b-44;
   // Keep the initial touch target mounted throughout the pinch.

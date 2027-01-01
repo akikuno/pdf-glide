@@ -1,5 +1,7 @@
 PDF Glide opens PDFs in Paseo’s file panel. Keep a paper beside your work, find a passage and mark it for later. Switch to full screen to read without the toolbar.
 
+The reader follows Paseo’s language setting and supports English, Japanese, Simplified Chinese, Korean, Spanish, French, Brazilian Portuguese, Russian and Arabic. Other languages fall back to English. PDF text and bookmark titles stay in their original language.
+
 ## Find a passage
 
 Choose the magnifier or press **Ctrl+F** (**⌘F** on Mac) on desktop and web. Search across pages, read the excerpt and step through matches. For a long report, open **⋯ → Contents** to expand or collapse nested PDF bookmarks. **Pages** opens the thumbnail list at your current page.

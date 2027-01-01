@@ -1,4 +1,6 @@
 import { useCallback } from "react";
+// Keep Paseo's real locale subscription, fallback and interpolation.
+export { defineTranslations, useTranslation } from "@getpaseo/plugin/client";
 export const defineRpc=(rpc:any)=>rpc;
 export function useRpc(rpc:{name:string}){
   return useCallback(async(input:any)=>{
