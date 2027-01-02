@@ -1,7 +1,7 @@
 {
   "id": "paseo-pdf-reader",
   "name": "PDF Glide",
-  "description": "v0.22.0 — Search every page of a workspace PDF, highlight text and jump between bookmarks or thumbnails without leaving Paseo.",
+  "description": "v0.23.0 — Search every page of a workspace PDF, highlight text and jump between bookmarks or thumbnails without leaving Paseo.",
   "requirements": {
     "paseo": ">=0.13.0"
   },

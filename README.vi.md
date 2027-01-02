@@ -64,15 +64,15 @@ Không cần cài plugin riêng trên iPhone và Android. Kết nối ứng dụ
 
 | Nút điều khiển | Chức năng |
 | --- | --- |
-| Find / Search | Nhập từ khóa và tìm kiếm toàn bộ tài liệu; số kết quả tăng lên trong quá trình tìm kiếm. |
+| Kính lúp / Search | Nhập từ khóa để tìm trong toàn bộ tài liệu. Số kết quả tăng lên trong quá trình tìm kiếm. |
 | ‹ / › | Kết quả trước / tiếp theo |
-| 🖨 / Ctrl+P / Cmd+P | In PDF gốc trên máy tính hoặc web. Trên màn hình hẹp, mở ⋯. Nếu hộp thoại in không hiện, chọn Save PDF. Không bao gồm phần tô sáng trong trình xem. |
-| Go | Chuyển đến trang đã nhập |
-| Fit | Hiển thị vừa chiều rộng trang |
+| 🖨 / Ctrl+P / Cmd+P | In PDF gốc trên máy tính hoặc web. Trên màn hình hẹp, mở ». Nếu hộp thoại in không hiện, chọn Save PDF. Không bao gồm phần tô sáng trong trình xem. |
+| Số trang | Nhập số trang rồi nhấn Enter hoặc chạm bên ngoài ô nhập. Trên màn hình rộng, dùng mũi tên lên và xuống để chuyển đến trang trước hoặc sau. |
+| Trình đơn thu phóng | Chọn Fit page to width (vừa chiều rộng), Fit whole page (vừa cả trang) hoặc mức thu phóng từ 50% đến 200%. |
 | − / + | Thu phóng; khi phóng to, dùng thanh cuộn ngang chung ở phía dưới. |
-| ↻ | Tải lại và giữ nguyên vị trí đọc |
+| » → Reload PDF | Tải lại và giữ nguyên vị trí đọc |
 | ⛶ / Exit | Bật / tắt chế độ toàn màn hình trong ứng dụng |
-| ⋯ | Contents (mục lục), Pages (hình thu nhỏ), Text (chọn/sao chép), Fit page (vừa cả trang), Rotate ↻ (xoay) |
+| » | Mở Contents (mục lục), Page thumbnails (hình thu nhỏ), Read page text (chọn/sao chép) và các công cụ không đủ chỗ trên thanh công cụ. |
 
 Chế độ toàn màn hình chỉ hoạt động bên trong Paseo; không ẩn thanh tác vụ của hệ điều hành hay khung giao diện trình duyệt.
 

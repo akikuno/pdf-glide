@@ -10,6 +10,17 @@ interface Surface {
   removeEventListener(name:string,fn:(event:any)=>void):void;
 }
 
+export function bindEscape(node:unknown,close:()=>void){
+  const el=node as Surface;
+  if(Platform.OS!=="web"||!el?.addEventListener)return;
+  function key(e:Key){
+    if(e.key!=="Escape")return;
+    e.preventDefault();e.stopPropagation();close();
+  }
+  el.addEventListener("keydown",key);
+  return ()=>el.removeEventListener("keydown",key);
+}
+
 // Only handle keyboard events while this page has focus. Leave touch scrolling alone.
 export function bindSelection(node:unknown, nearest:(x:number,y:number,start:boolean)=>number,
   select:(a:number,b:number,done:boolean)=>void, copy:()=>void){

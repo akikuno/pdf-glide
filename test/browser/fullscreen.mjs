@@ -66,6 +66,11 @@ try {
   browser=await engine.launch({headless:true,...(process.env.BROWSER_CHANNEL?{channel:process.env.BROWSER_CHANNEL}:{})});
   async function checkToolbar(page){
     const bar=page.getByTestId("pdf-toolbar");
+    // Native onLayout can follow the host resize by one frame.
+    await page.waitForFunction(()=>{
+      const el=document.querySelector('[data-testid="pdf-toolbar"]');
+      return el&&el.scrollWidth<=el.clientWidth+1;
+    });
     const box=await bar.boundingBox();
     assert.ok(box.height<=50,"toolbar height "+box.height);
     assert.ok(await bar.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"toolbar overflow at "+box.width);
@@ -128,7 +133,7 @@ try {
         await page.waitForTimeout(400);
       }
       if(mode==="rotate"){
-        for(const name of ["More PDF tools","Fit whole page","Rotate clockwise"])
+        for(const name of ["Zoom options","Fit whole page","More PDF tools","Rotate clockwise"])
           await page.getByRole("button",{name,exact:true}).click();
         await page.waitForTimeout(400);
       }
@@ -179,7 +184,7 @@ try {
       await target.waitFor();
       await checkToolbar(p);
       assert.equal(await p.getByLabel("Go to page").count(),0);
-      assert.equal(await p.getByLabel("Show page controls").count(),0);
+      assert.equal(await p.getByRole("button",{name:"Next page",exact:true}).count(),0);
       const action=name=>p.getByRole("button",{name,exact:true});
       await action("Highlight mode").tap();
       await tap("確",true);
@@ -316,6 +321,91 @@ try {
     const indicator=page.getByLabel("PDF toolbar, page "+n+" of 12",{exact:true});
     await indicator.waitFor({state:"visible",timeout:15000});
   };
+  // Check the desktop layout, page entry and menus against an actual PDF.
+  {
+    const page=await browser.newPage({viewport:{width:1280,height:880}});
+    page.setDefaultTimeout(5000);
+    await page.goto(url);
+    await page.locator("#host-panel").evaluate(el=>{el.style.width="1200px"});
+    await checkPage(page,1);
+    const bar=page.getByTestId("pdf-toolbar");
+    const field=page.getByLabel("Go to page",{exact:true});
+    const prev=button(page,"Previous page"),next=button(page,"Next page");
+    const zoom=button(page,"Zoom options"),more=button(page,"More PDF tools");
+    const bounds=await bar.boundingBox();
+    assert.ok(bounds.height<=40,"desktop toolbar grew");
+    const left=await button(page,"Toggle sidebar").boundingBox();
+    const right=await more.boundingBox();
+    assert.ok(left.x<=bounds.x+10&&right.x+right.width>=bounds.x+bounds.width-10);
+    const start=await button(page,"Zoom out").boundingBox(),end=await zoom.boundingBox();
+    assert.ok(Math.abs(start.x+end.x+end.width-2*bounds.x-bounds.width)<3,"zoom group moved off center");
+    assert.ok(await prev.isDisabled());
+    await next.click();
+    await checkPage(page,2);
+    await prev.click();
+    await checkPage(page,1);
+    await field.fill("9");
+    await field.press("Escape");
+    await field.blur();
+    assert.equal(await field.inputValue(),"1");
+    for(const invalid of ["0","13","1.5","-1",""]){
+      await field.fill(invalid);
+      await field.press("Enter");
+      assert.equal(await field.inputValue(),"1");
+    }
+    await field.fill("12");
+    await field.press("Enter");
+    await checkPage(page,12);
+    assert.ok(await next.isDisabled());
+    await field.fill("4");
+    await field.blur();
+    await checkPage(page,4);
+    const before=await pageLabel(page,4).boundingBox();
+    await button(page,"Toggle sidebar").click();
+    await page.getByLabel("Thumbnail page 4",{exact:true}).waitFor();
+    await button(page,"Toggle sidebar").click();
+    await button(page,"Close PDF tool").waitFor({state:"hidden"});
+    await zoom.click();
+    await button(page,"Fit whole page").waitFor();
+    assert.deepEqual(await pageLabel(page,4).boundingBox(),before,"opening zoom shifted the PDF");
+    await button(page,"Fit whole page").focus();
+    await page.keyboard.press("Escape");
+    await button(page,"Fit whole page").waitFor({state:"hidden"});
+    await zoom.click();
+    await button(page,"150%").click();
+    await page.getByText("150%",{exact:true}).waitFor();
+    await zoom.click();
+    await button(page,"Fit page to width").click();
+    await page.getByText("Fit width",{exact:true}).waitFor();
+    await more.click();
+    await button(page,"Contents").waitFor();
+    await page.mouse.click(bounds.x+250,bounds.y+bounds.height+40);
+    await button(page,"Contents").waitFor({state:"hidden"});
+    await checkPage(page,4);
+    await page.close();
+    console.log("Compact header, navigation, sidebar and zoom menu passed");
+  }
+  {
+    const page=await browser.newPage({viewport:{width:1024,height:800},hasTouch:true,isMobile:true});
+    page.setDefaultTimeout(5000);
+    await page.route("**/rpc",async route=>{
+      if(route.request().postDataJSON().name!=="pdf.open")return route.continue();
+      const data=await (await route.fetch()).json();
+      data.pages=Array(3000).fill(data.pages[0]);
+      await route.fulfill({json:data});
+    });
+    await page.goto(url+"?ios=1");
+    await pageLabel(page,1).waitFor();
+    for(const w of [300,360,440,480,600,640,680,840]){
+      await page.locator("#host-panel").evaluate((el,w)=>{el.style.width=w+"px";},w);
+      await page.waitForFunction(w=>document.querySelector('[data-testid="pdf-toolbar"]')?.clientWidth===w,w);
+      await checkToolbar(page);
+      if(w>=440)await page.getByText("/ 3000",{exact:true}).waitFor();
+      await button(page,"More PDF tools").tap({trial:true});
+    }
+    await page.close();
+    console.log("Four-digit page total fits at toolbar breakpoints");
+  }
   // Change Paseo's locale in place, without remounting the file panel.
   {
     const page=await browser.newPage({viewport:{width:820,height:880},hasTouch:true,isMobile:true});
@@ -329,7 +419,7 @@ try {
     }
     const setLocale=locale=>page.evaluate(value=>window.setPaseoLocale(value),locale);
     const opens=stats.open;
-    for(const width of [300,316,360,390,420,450,480,700,740]){
+    for(const width of [300,316,360,390,420,440,450,480,600,640,680,700,740]){
       await page.locator("#host-panel").evaluate((el,w)=>{el.style.width=w+"px";},width);
       await page.waitForFunction(w=>document.querySelector('[data-testid="pdf-toolbar"]')?.clientWidth===w,width);
       for(const locale of languages){
@@ -344,7 +434,6 @@ try {
     await button(page,ja.more).tap();
     await button(page,ja.contents).tap();
     await button(page,ja.closeTool).tap();
-    await button(page,ja.more).tap();
     await button(page,ja.find).tap();
     const query=page.getByLabel(ja.searchInput,{exact:true});
     await query.fill("Target");
@@ -409,21 +498,19 @@ try {
       await page.setViewportSize({width,height:412});
       await page.waitForFunction(w=>document.querySelector('[data-testid="pdf-toolbar"]')?.clientWidth===w-2-48,width);
       await checkToolbar(page);
-      // Wait for the reader's onLayout to switch between compact and wide.
-      await button(page,width===812?"Reload PDF":"Show page controls").waitFor();
       const enter=button(page,"Enter full screen");
+      await enter.tap({trial:true});
       const box=await enter.boundingBox();
       assert.ok(box&&box.x+box.width<=width-48,"Enter full screen under navigation strip at "+width);
-      const zoom=await button(page,"Zoom in").boundingBox();
+      const zoom=await button(page,"Zoom options").boundingBox();
       const gap=box.x-zoom.x-zoom.width;
-      assert.ok(gap>=0&&gap<=7&&Math.abs(box.y-zoom.y)<2,"Full screen should follow + in landscape");
+      assert.ok(gap>=0&&gap<=12&&Math.abs(box.y+box.height/2-zoom.y-zoom.height/2)<2,"Full screen should follow the zoom menu in landscape");
       const thumb=page.getByTestId("pdf-scroll-thumb");
       await page.waitForFunction(w=>document.querySelector('[data-testid="pdf-scroll-thumb"]')?.getBoundingClientRect().right<=w-48,width);
       await button(page,"More PDF tools").tap();
       await button(page,"Contents").tap();
       const close=button(page,"Close PDF tool");
       await close.tap();
-      await button(page,"More PDF tools").tap();
       await checkToolbar(page);
       await enter.tap();
       await pageLabel(page,1).waitFor();
@@ -487,9 +574,9 @@ try {
     await field.waitFor();
     await button(page,"Search entire PDF").click();
     await page.getByRole("treeitem").evaluate(el=>el.remove());
-    await button(page,"Show page controls").click();
-    await page.getByLabel("Go to page",{exact:true}).fill("6");
-    await button(page,"Jump to page").click();
+    const pageInput=page.getByLabel("Go to page",{exact:true});
+    await pageInput.fill("6");
+    await pageInput.press("Enter");
     await checkPage(page,6);
     await page.getByLabel("Select PDF text").first().focus();
     await page.keyboard.press("Control+f");
@@ -559,6 +646,7 @@ try {
     assert.ok(await button(page,"Zoom out").isDisabled());
     await button(page,"Zoom in").click();await show("75%");
     await button(page,"Zoom out").click();await show("50%");
+    await button(page,"Zoom options").click();
     await button(page,"Fit page to width").click();await show("Fit width");
     await button(page,"Enter full screen").click();
     await button(page,"Exit full screen").waitFor();
@@ -705,6 +793,7 @@ try {
       await page.mouse.wheel(0,-330);await page.waitForTimeout(240);
     }
     await pageLabel(page,1).waitFor();
+    await button(page,"Zoom options").click();
     await button(page,"Fit page to width").click();
     await checkPage(page,1);
     await page.getByLabel("Select PDF text").first().waitFor();
@@ -814,7 +903,6 @@ try {
     });
     await page.goto(url);
     await checkPage(page,1);
-    await button(page,"More PDF tools").click();
     const print=button(page,"Print PDF");
     const direct=button(page,"Download PDF");
     await page.route("**/original.pdf",r=>r.abort(),{times:1});
@@ -834,7 +922,6 @@ try {
     assert.deepEqual(await readFile(await original.path()),await readFile(join(dir,"fixture.pdf")));
     assert.equal(await page.evaluate(()=>window.printJobs.length),0);
     await original.delete();
-    await button(page,"More PDF tools").click();
     await page.setViewportSize({width:390,height:844});
     await direct.waitFor({state:"hidden"});
     await checkToolbar(page);
@@ -844,17 +931,22 @@ try {
     const narrow=await narrowDownload;
     assert.deepEqual(await readFile(await narrow.path()),await readFile(join(dir,"fixture.pdf")));
     await narrow.delete();
-    await button(page,"More PDF tools").click();
+    await direct.waitFor({state:"hidden"});
     await page.setViewportSize({width:515,height:844});
     await direct.waitFor();
     await checkToolbar(page);
-    await button(page,"More PDF tools").click();
     await page.setViewportSize({width:1200,height:900});
     await checkPage(page,1);
     console.log("Original PDF download, narrow menu, filename and retry passed");
     await page.route("**/original.pdf",r=>r.abort(),{times:1});
+    await button(page,"More PDF tools").click();
     await print.click();
     await button(page,"Dismiss").click();
+    // At 650px Print closes its menu on use. Widen the panel for the
+    // direct button and its focus-scoped keyboard shortcut.
+    await page.locator("#host-panel").evaluate(el=>{el.style.width="900px";});
+    await print.waitFor();
+    await checkToolbar(page);
     await print.click();
     await page.waitForFunction(()=>window.printJobs.length===1);
     const bytes=await page.evaluate(async()=>Array.from(new Uint8Array(await (await fetch(window.printJobs[0])).arrayBuffer())));
@@ -908,6 +1000,7 @@ try {
       window.mobileFileUrl=()=>new Promise(resolve=>{window.finishRead=()=>resolve(value);});
     },uri);
     await button(page,"Retry download").tap();
+    await button(page,"More PDF tools").tap();
     assert.ok(await button(page,"Download PDF").isDisabled());
     assert.ok(await button(page,"Enter full screen").isDisabled());
     await page.evaluate(()=>{window.mobileFileUrl=async()=>window.localUri;window.finishRead();});
@@ -1031,7 +1124,7 @@ try {
       await checkToolbar(p);
     }
     for(const target of [10,12]){
-      // Closing More changes the viewport height asynchronously.
+      // Wait for the scroll rail to return after closing the thumbnails.
       await p.waitForFunction(()=>{
         const bar=document.querySelector('[aria-label="Vertical document scroll"]');
         return bar&&Math.abs(bar.getBoundingClientRect().bottom-document.querySelector("#host-panel").getBoundingClientRect().bottom)<3;
@@ -1049,7 +1142,6 @@ try {
       const close=await button(p,"Close PDF tool").boundingBox();
       assert.ok(box.y>=close.y+close.height&&box.y+box.height<=pane.y+pane.height,"current thumbnail clipped");
       await button(p,"Close PDF tool").click();
-      await button(p,"More PDF tools").click();
     }
     await button(p,"More PDF tools").click();
     await button(p,"Contents").click();
@@ -1067,11 +1159,12 @@ try {
     const more=await button(page,"More PDF tools").boundingBox();
     const pane=await container.boundingBox();
     assert.ok(mode&&more&&pane,"missing compact toolbar control");
-    const right=pane.x+pane.width-(mode.x+mode.width);
-    assert.ok(right>=0&&right<=14,"toggle not right-aligned: "+right);
-    assert.ok(mode.x>=more.x+more.width+3&&Math.abs(mode.y-more.y)<3,"toggle not after More on the same row");
-    assert.ok(Math.abs(mode.width-52)<=1,"toggle did not retain fixed width");
-    return right;
+    const right=pane.x+pane.width-(more.x+more.width);
+    assert.ok(right>=0&&right<=14,"More not right-aligned: "+right);
+    const gap=more.x-mode.x-mode.width;
+    assert.ok(gap>=0&&gap<=12&&Math.abs(mode.y-more.y)<3,"full screen should be immediately before More");
+    assert.ok(mode.width>=34&&mode.width<=40,"unexpected compact toggle width");
+    return pane.x+pane.width-(mode.x+mode.width);
   };
   for(const viewport of [{width:1200,height:850},{width:320,height:640},{width:390,height:844},{width:820,height:1180},{width:844,height:390}]){
     const compact=viewport.width<900;
@@ -1083,9 +1176,9 @@ try {
     await checkPage(page,1);
     await checkToolbar(page);
     if([320,390,820].includes(viewport.width)){
-      await button(page,viewport.width===320?"More PDF tools":"Show page controls").click();
-      await page.getByLabel("Go to page",{exact:true}).fill("2");
-      await button(page,"Jump to page").click();
+      const pageInput=page.getByLabel("Go to page",{exact:true});
+      await pageInput.fill("2");
+      await pageInput.press("Enter");
       await checkPage(page,2);
       await checkToolbar(page);
     }
@@ -1125,7 +1218,7 @@ try {
 
     }
     const dialog=page.getByRole("dialog").first();
-    for(const name of ["Zoom in","Zoom out","Search entire PDF","Jump to page","Print PDF","Download PDF"])
+    for(const name of ["Zoom in","Zoom out","Search entire PDF","Zoom options","More PDF tools","Print PDF","Download PDF"])
       assert.equal(await button(page,name).count(),0);
     assert.equal(await page.getByLabel("Go to page").count(),0);
     const bounds=await dialog.boundingBox();

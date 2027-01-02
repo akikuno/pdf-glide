@@ -4,15 +4,20 @@ The reader follows Paseo’s language setting and supports English, Japanese, Si
 
 ## Find a passage
 
-Choose the magnifier or press **Ctrl+F** (**⌘F** on Mac) on desktop and web. Search across pages, read the excerpt and step through matches. For a long report, open **⋯ → Contents** to expand or collapse nested PDF bookmarks. **Pages** opens the thumbnail list at your current page.
+Choose the magnifier to search across pages, read excerpts and step through matches. On desktop and web, you can also press **Ctrl+F** (**⌘F** on Mac).
+
+- Type a page number on the left and press **Enter** or tap elsewhere. On wider screens, use the up and down arrows to step through pages.
+- Open **» → Contents** to expand or collapse PDF bookmarks. Choose a heading to jump to its page.
+- Open **» → Page thumbnails** to see previews near your current page. On wider screens, the sidebar icon on the left opens the same list.
 
 ## Mark a sentence
 
-Turn on the **highlighter** with the yellow underline. Drag across text on a computer. On a touchscreen, hold a word, slide across the lines on that page and lift your finger. On narrow screens the marker is under **⋯**. Select an existing mark and choose **Remove** to erase it.
+Turn on the **highlighter** with the yellow underline. Drag across text on a computer. On a touchscreen, hold a word, slide across the lines on that page and lift your finger. If the highlighter is hidden, open **»**. Select an existing mark and choose **Remove** to erase it.
 
 ## Read and share
 
-- Drag the right scrollbar to move through the document. Pinch or use Ctrl with the mouse wheel to zoom from 50% to 200%. Rotate the view or fit it to the panel.
+- Use **−** and **+** in the center of the toolbar. The zoom menu offers **Fit page to width**, **Fit whole page** and presets from 50% to 200%.
+- Drag the right scrollbar to move through the document. You can also rotate the view, pinch to zoom or hold Ctrl while scrolling.
 - Choose **Download** to save the original PDF. On iOS and Android this opens the system share sheet where supported. Desktop and web also support printing.
 - Your position and up to 200 highlight ranges stay in Paseo’s tab state. Marks require the same PDF revision and retained tab state. Downloads and prints contain the original pages without these marks.
 
