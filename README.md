@@ -72,10 +72,10 @@ The toolbar groups page controls on the left, zoom in the center and tools on th
 | Control | Action |
 | --- | --- |
 | Page number | Enter a page number and press **Enter** or tap outside the field. On wider screens, the up and down arrows move to the previous and next pages. |
-| Sidebar / » → Page thumbnails | Open the thumbnails near your current page. The sidebar icon appears on wider screens. |
+| Sidebar / » → Page thumbnails | Switch between **Pages** (thumbnails) and **Outline** (PDF bookmarks). The sidebar button reopens the last tab you used while the same document is open. |
 | Zoom menu | Choose **Fit page to width**, **Fit whole page** or a preset from 50% to 200% in 25-point steps. |
 | Highlighter | Turn on the marker and drag across text to highlight it. On touch devices, long-press and select. Tap a highlight to remove it. |
-| » → Contents | Use the arrows to fold bookmark branches and the titles to jump to pages. |
+| » → Outline | Use the arrows to fold bookmark branches and the titles to jump to pages. |
 | Magnifier / Search | On desktop and web, Ctrl+F or ⌘+F opens PDF search, including in full screen. Press Enter to search all pages and Enter again for the next match. Search also matches English words split by a hyphen at a line break. |
 | ‹ / › | Previous / next match |
 | ↓ Download (iOS / Android) | Choose Save to Files on iPhone or iPad, or a file manager or storage app on Android. The system may suggest a generated filename. Only the original PDF is shared. |

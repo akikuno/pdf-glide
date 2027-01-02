@@ -7,8 +7,8 @@ The reader follows Paseo’s language setting and supports English, Japanese, Si
 Choose the magnifier to search across pages, read excerpts and step through matches. On desktop and web, you can also press **Ctrl+F** (**⌘F** on Mac).
 
 - Type a page number on the left and press **Enter** or tap elsewhere. On wider screens, use the up and down arrows to step through pages.
-- Open **» → Contents** to expand or collapse PDF bookmarks. Choose a heading to jump to its page.
-- Open **» → Page thumbnails** to see previews near your current page. On wider screens, the sidebar icon on the left opens the same list.
+- Open the sidebar on the left and switch between **Pages** and **Outline**. On narrow screens, use **» → Page thumbnails** or **» → Outline**.
+- Choose a thumbnail in **Pages** or follow a PDF bookmark in **Outline**. Use the arrows to fold sections and select a heading to jump to its page.
 
 ## Mark a sentence
 

@@ -1,4 +1,4 @@
-import { Toolbar, type ToolbarMenu, type ToolPanel } from "./toolbar";
+import { Toolbar, type NavigationTab, type ToolbarMenu, type ToolPanel } from "./toolbar";
 import { useT, formatError } from "./i18n";
 import { Recovery, pdfChanged, useRecovery } from "./recovery";
 import { HighlightProvider, readAnnotations, type Annotations, type Mark } from "./highlights";
@@ -209,6 +209,34 @@ function HorizontalBar({c,viewport,contentWidth,offset,scrollTo}:{c:Colors;viewp
   </View>;
 }
 
+function NavigationHeader({c,active,select,close}:{c:Colors;active:NavigationTab;select:(tab:NavigationTab)=>void;close:()=>void}){
+  const t=useT();
+  return <View style={{flexDirection:"row",alignItems:"center",borderBottomWidth:1,borderColor:c.border}}>
+    <View accessibilityRole="tablist" style={{flex:1,flexDirection:"row"}}>
+      {(["thumbnails","contents"] as const).map(tab=>{
+        const selected=active===tab;
+        const label=tab==="thumbnails"?t("pages"):t("contents");
+        const color=selected?c.foreground:c.foregroundMuted;
+        return <Pressable key={tab} accessibilityRole="tab" aria-selected={selected}
+          accessibilityLabel={label} onPress={()=>select(tab)}
+          style={({pressed})=>({flex:1,minWidth:0,minHeight:44,paddingHorizontal:4,paddingTop:2,
+            flexDirection:"row",alignItems:"center",justifyContent:"center",gap:6,
+            backgroundColor:pressed?c.border:selected?c.surface1:c.surface0,
+            borderBottomWidth:2,borderBottomColor:selected?c.accent:"transparent"})}>
+          <Icon name={tab==="thumbnails"?"LayoutGrid":"List"} size={16} color={color}/>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={{flexShrink:1,fontSize:13,fontWeight:selected?"600":"400",color}}>
+            {label}
+          </Text>
+        </Pressable>;
+      })}
+    </View>
+    <Pressable accessibilityRole="button" accessibilityLabel={t("closeTool")} onPress={close}
+      style={({pressed})=>({width:44,height:44,alignItems:"center",justifyContent:"center",opacity:pressed?0.5:1})}>
+      <Icon name="X" size={18} color={c.foreground}/>
+    </Pressable>
+  </View>;
+}
+
 function Contents({source,c,go,collapsed,setCollapsed}:{collapsed:Set<number>;setCollapsed:(fn:(old:Set<number>)=>Set<number>)=>void;source:Source;c:Colors;go:(page:number)=>void}){
   const t=useT();
   const fetch=useRpc(outlineRpc);
@@ -317,6 +345,12 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:ReaderF
   const [menu,setMenu]=useState<ToolbarMenu>(null);
   const [collapsed,setCollapsed]=useState(()=>new Set<number>());
   const [panel,setPanel]=useState<ToolPanel|null>(null);
+  // ReadyReader is keyed by workspace, file and revision. Keep the preference local.
+  const lastTab=useRef<NavigationTab>("thumbnails");
+  function openPanel(next:ToolPanel){
+    if(next!=="text")lastTab.current=next;
+    setPanel(next);
+  }
   const list=useRef<NativeList<number>>(null);
   const horizontal=useRef<NativeScroll>(null);
   const [readingHeight,setReadingHeight]=useState(0);
@@ -656,7 +690,8 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:ReaderF
   }
   const body=<View ref={printSurface} focusable style={{flex:1,minHeight:0,marginRight:landscapePhone?48:0,backgroundColor:c.surface1}} onLayout={e=>{if(surfaceRef.current===surface)setViewport(Math.floor(e.nativeEvent.layout.width));}}>
     {!fullscreen&&<Toolbar c={c} width={viewport} landscapePhone={landscapePhone}
-      menu={menu} setMenu={setMenu} panel={panel} setPanel={setPanel} current={current} pages={pages.length} go={navigate}
+      menu={menu} setMenu={setMenu} panel={panel} setPanel={openPanel} toggleSidebar={()=>setPanel(panel?null:lastTab.current)}
+      current={current} pages={pages.length} go={navigate}
       zoom={zoom} fit={fit} step={direction=>{setPanel(null);setZoom(v=>clampZoom(v+direction*BUTTON_STEP));}}
       scale={(mode,value)=>{setPanel(null);setFit(mode);setZoom(value);}}
       marker={marker} highlight={()=>{setMarker(v=>!v);setPanel(null);}}
@@ -721,11 +756,18 @@ function ReadyReader({file,c,source,pages,initial,remember,reload}:{file:ReaderF
       </HighlightProvider>
       {panel&&<View style={{position:"absolute",top:0,left:0,right:0,bottom:0,flexDirection:"row"}}>
         <View style={{width:drawer?310:"100%",backgroundColor:c.surface0,borderRightWidth:1,borderColor:c.border}}>
-        <View style={{padding:8,borderBottomWidth:1,borderColor:c.border,flexDirection:"row",alignItems:"center",gap:8}}>
-          <Text style={{flex:1,fontSize:16,fontWeight:"600",color:c.foreground}}>{panel==="contents"?t("contents"):panel==="text"?t("pageText",{page:current+1}):t("thumbnails")}</Text>
-          <Button c={c} label={t("close")} accessibilityLabel={t("closeTool")} onPress={()=>setPanel(null)}/>
-        </View>
-        {panel==="contents"?<Contents collapsed={collapsed} setCollapsed={setCollapsed} c={c} source={source} go={navigate}/>:panel==="text"?<TextPanel key={current} c={c} source={source} page={current}/>:<Thumbnails source={source} pages={pages} indexes={indexes} current={current} c={c} go={navigate}/>}
+          {panel==="text"?<>
+            <View style={{padding:8,borderBottomWidth:1,borderColor:c.border,flexDirection:"row",alignItems:"center",gap:8}}>
+              <Text style={{flex:1,fontSize:16,fontWeight:"600",color:c.foreground}}>{t("pageText",{page:current+1})}</Text>
+              <Button c={c} label={t("close")} accessibilityLabel={t("closeTool")} onPress={()=>setPanel(null)}/>
+            </View>
+            <TextPanel key={current} c={c} source={source} page={current}/>
+          </>:<>
+            <NavigationHeader c={c} active={panel} select={openPanel} close={()=>setPanel(null)}/>
+            {panel==="contents"
+              ?<Contents collapsed={collapsed} setCollapsed={setCollapsed} c={c} source={source} go={navigate}/>
+              :<Thumbnails source={source} pages={pages} indexes={indexes} current={current} c={c} go={navigate}/>}
+          </>}
         </View>
         <Pressable accessible={false} onPress={()=>setPanel(null)} style={{flex:1,backgroundColor:"rgba(0,0,0,.22)"}}/>
       </View>}

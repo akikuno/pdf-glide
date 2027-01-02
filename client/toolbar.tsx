@@ -7,7 +7,8 @@ import { MAX_ZOOM, MIN_ZOOM } from "./zoom";
 import { bindEscape } from "./web";
 
 type Colors=PluginFilePanelProps["theme"]["colors"];
-export type ToolPanel="contents"|"thumbnails"|"text";
+export type NavigationTab="contents"|"thumbnails";
+export type ToolPanel=NavigationTab|"text";
 export type ToolbarMenu="zoom"|"more"|null;
 type Fit="width"|"page";
 type Props={
@@ -15,7 +16,7 @@ type Props={
   current:number; pages:number; go:(page:number)=>void;
   zoom:number; fit:Fit; step:(direction:1|-1)=>void; scale:(fit:Fit,zoom:number)=>void;
   menu:ToolbarMenu; setMenu:(menu:ToolbarMenu)=>void;
-  panel:ToolPanel|null; setPanel:(panel:ToolPanel|null)=>void;
+  panel:ToolPanel|null; setPanel:(panel:ToolPanel)=>void; toggleSidebar:()=>void;
   marker:boolean; highlight:()=>void; searching:boolean; find:()=>void;
   print:()=>void; printing:boolean; download:()=>void; downloading:boolean;
   reload:()=>void; rotate:()=>void; enter:()=>void;
@@ -123,7 +124,7 @@ export function Toolbar(p:Props){
       style={{height,flexDirection:"row",alignItems:"center",paddingHorizontal:pad,
         backgroundColor:c.surface0,borderBottomWidth:1,borderColor:c.border}}>
       <View style={{flexDirection:"row",alignItems:"center",...(wide?{flex:1}:{})}}>
-        {sidebar&&draw(action("PanelLeft",t("sidebar"),()=>setPanel(panel?null:"thumbnails"),{active:!!panel}))}
+        {sidebar&&draw(action("PanelLeft",t("sidebar"),p.toggleSidebar,{active:!!panel}))}
         {arrows&&<>
           <View style={{width:wide?Math.min(96,Math.max(0,width*.09-60)):0}}/>
           {draw(action("ChevronUp",t("previousPage"),()=>p.go(current-1),{disabled:current===0}))}

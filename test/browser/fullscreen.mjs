@@ -26,6 +26,13 @@ try {
     const stream="BT /F1 20 Tf 50 700 Td ("+t+") Tj ET";
     objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents "+(5+i*2)+" 0 R >>","<< /Length "+Buffer.byteLength(stream)+" >>\nstream\n"+stream+"\nendstream");
   }
+  // Read the hierarchy and page destinations through PDFium, just like a user document.
+  const outlineId=objects.length+1;
+  objects[0]=`<< /Type /Catalog /Pages 2 0 R /Outlines ${outlineId} 0 R >>`;
+  objects.push(
+    `<< /Type /Outlines /First ${outlineId+1} 0 R /Last ${outlineId+1} 0 R /Count 2 >>`,
+    `<< /Title (Chapter) /Parent ${outlineId} 0 R /First ${outlineId+2} 0 R /Last ${outlineId+2} 0 R /Count 1 /Dest [4 0 R /Fit] >>`,
+    `<< /Title (Methods) /Parent ${outlineId+1} 0 R /Dest [12 0 R /Fit] >>`);
   let pdf="%PDF-1.4\n",offsets=[0];
   objects.forEach((o,i)=>{offsets.push(Buffer.byteLength(pdf));pdf+=(i+1)+" 0 obj\n"+o+"\nendobj\n";});
   const xref=Buffer.byteLength(pdf);
@@ -378,9 +385,9 @@ try {
     await button(page,"Fit page to width").click();
     await page.getByText("Fit width",{exact:true}).waitFor();
     await more.click();
-    await button(page,"Contents").waitFor();
+    await button(page,"Outline").waitFor();
     await page.mouse.click(bounds.x+250,bounds.y+bounds.height+40);
-    await button(page,"Contents").waitFor({state:"hidden"});
+    await button(page,"Outline").waitFor({state:"hidden"});
     await checkPage(page,4);
     await page.close();
     console.log("Compact header, navigation, sidebar and zoom menu passed");
@@ -405,6 +412,54 @@ try {
     }
     await page.close();
     console.log("Four-digit page total fits at toolbar breakpoints");
+  }
+  // Switch navigation tabs in place, including a PDF without bookmarks.
+  {
+    const tab=(page,name,selected)=>page.getByRole("tab",{name,exact:true,selected});
+    const page=await browser.newPage({viewport:{width:1100,height:850}});
+    page.setDefaultTimeout(5000);
+    await page.goto(url);
+    await checkPage(page,1);
+    const sidebar=button(page,"Toggle sidebar");
+    await sidebar.click();
+    await tab(page,"Pages",true).waitFor();
+    await tab(page,"Outline").click();
+    await button(page,"Collapse Chapter").click();
+    await tab(page,"Pages").click();
+    await page.getByLabel("Thumbnail page 1",{exact:true}).waitFor();
+    await tab(page,"Outline").click();
+    await button(page,"Expand Chapter").waitFor();
+    await button(page,"Close PDF tool").click();
+    await sidebar.click();
+    await tab(page,"Outline",true).waitFor();
+    await button(page,"Expand Chapter").click();
+    await page.getByText("Methods",{exact:true}).click();
+    await tab(page,"Outline").waitFor({state:"hidden"});
+    await checkPage(page,5);
+    await page.close();
+
+    const phone=await browser.newPage({viewport:{width:320,height:720},isMobile:true,hasTouch:true});
+    phone.setDefaultTimeout(5000);
+    await phone.route("**/rpc",route=>route.request().postDataJSON().name==="pdf.outline"
+      ?route.fulfill({json:[]}):route.continue());
+    const ja=JSON.parse(await readFile("client/locales/ja.json","utf8"));
+    await phone.goto(url+"?android=1");
+    await checkPage(phone,1);
+    await phone.evaluate(()=>window.setPaseoLocale("ja"));
+    await button(phone,ja.more).tap();
+    await button(phone,ja.contents).tap();
+    await phone.getByText(ja.noContents,{exact:true}).waitFor();
+    const pages=tab(phone,ja.pages),outline=tab(phone,ja.contents,true),close=button(phone,ja.closeTool);
+    const pane=await phone.locator("#host-panel").boundingBox();
+    const [a,b,c]=await Promise.all([pages,outline,close].map(el=>el.boundingBox()));
+    assert.ok(a.x>=pane.x&&a.x+a.width<=b.x&&b.x+b.width<=c.x&&c.x+c.width<=pane.x+pane.width,
+      "navigation tabs and close button must fit the narrow panel without overlap");
+    await pages.tap();
+    await tab(phone,ja.pages,true).waitFor();
+    await phone.getByLabel(ja.thumbnail.replace("{{page}}","1"),{exact:true}).waitFor();
+    await close.tap();
+    await phone.close();
+    console.log("Sidebar tab switching, remembered outline and empty outline recovery passed");
   }
   // Change Paseo's locale in place, without remounting the file panel.
   {
@@ -508,7 +563,7 @@ try {
       const thumb=page.getByTestId("pdf-scroll-thumb");
       await page.waitForFunction(w=>document.querySelector('[data-testid="pdf-scroll-thumb"]')?.getBoundingClientRect().right<=w-48,width);
       await button(page,"More PDF tools").tap();
-      await button(page,"Contents").tap();
+      await button(page,"Outline").tap();
       const close=button(page,"Close PDF tool");
       await close.tap();
       await checkToolbar(page);
@@ -1144,7 +1199,7 @@ try {
       await button(p,"Close PDF tool").click();
     }
     await button(p,"More PDF tools").click();
-    await button(p,"Contents").click();
+    await button(p,"Outline").click();
     for(const title of ["Section","Topic","Chapter"])await button(p,"Collapse "+title).click();
     assert.equal(await p.getByText("Detail",{exact:true}).count(),0);
     await p.getByText("Next",{exact:true}).waitFor();

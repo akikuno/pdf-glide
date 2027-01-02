@@ -72,7 +72,7 @@ Không cần cài plugin riêng trên iPhone và Android. Kết nối ứng dụ
 | − / + | Thu phóng; khi phóng to, dùng thanh cuộn ngang chung ở phía dưới. |
 | » → Reload PDF | Tải lại và giữ nguyên vị trí đọc |
 | ⛶ / Exit | Bật / tắt chế độ toàn màn hình trong ứng dụng |
-| » | Mở Contents (mục lục), Page thumbnails (hình thu nhỏ), Read page text (chọn/sao chép) và các công cụ không đủ chỗ trên thanh công cụ. |
+| » | Mở Outline (mục lục), Page thumbnails (hình thu nhỏ), Read page text (chọn/sao chép) và các công cụ không đủ chỗ trên thanh công cụ. |
 
 Chế độ toàn màn hình chỉ hoạt động bên trong Paseo; không ẩn thanh tác vụ của hệ điều hành hay khung giao diện trình duyệt.
 
